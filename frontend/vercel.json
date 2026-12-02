@@ -1,4 +1,9 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "rewrites": [{ "source": "/(.*)", "destination": "/index.html" }]
+  "rewrites": [
+    { "source": "/api/node1/:path*", "destination": "http://ccscloud2.dlsu.edu.ph:10214/:path*" },
+    { "source": "/api/node2/:path*", "destination": "http://ccscloud2.dlsu.edu.ph:10215/:path*" },
+    { "source": "/api/node3/:path*", "destination": "http://ccscloud2.dlsu.edu.ph:10216/:path*" },
+    { "source": "/(.*)", "destination": "/index.html" }
+  ]
 }
