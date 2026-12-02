@@ -1,5 +1,5 @@
 import { nodes } from './mock-service'
-import type { NodeId, NodeStatus, Trip, TripInput } from './mock-service'
+import type { Activity, NodeId, NodeStatus, Trip, TripInput } from './mock-service'
 
 export const demoMode = import.meta.env.VITE_DATA_MODE === 'demo'
 const base = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '')
@@ -49,8 +49,45 @@ export function toDisplayTrip(trip: ApiTrip): Trip {
   return { ...trip, total_amount: String(trip.total_amount), trip_distance: String(trip.trip_distance) }
 }
 
+type TripEvent = {
+  id: string
+  kind: 'transaction' | 'replication'
+  operation: string
+  tripId: number | null
+  coordinatorNode: NodeId
+  nodeId: NodeId
+  timestamp: string
+  outcome: 'succeeded' | 'failed' | 'pending'
+}
+type DailyVolume = { day: string; transactions: number; failures: number; replications: number }
+
+function displayEvent(event: TripEvent): Activity {
+  const operation = { GET: 'Read', POST: 'Insert', PATCH: 'Update', DELETE: 'Delete' }[event.operation] ?? event.operation
+  return {
+    id: event.id,
+    day: 0,
+    time: '',
+    timestamp: event.timestamp,
+    kind: event.kind === 'transaction' ? 'Transaction' : 'Replication',
+    title: `${operation}${event.tripId === null ? '' : ` trip #${event.tripId}`}`,
+    source: event.coordinatorNode,
+    destination: event.kind === 'replication' || event.nodeId !== event.coordinatorNode ? event.nodeId : undefined,
+    outcome: event.outcome === 'failed' ? 'Failed' : event.outcome === 'pending' ? 'Queued for recovery' : 'Succeeded',
+  }
+}
+
 export const taxiApi = {
   getHealth,
+  async getEvents(filters: { kind: string; nodeId: string; from: string; to: string; before: string }, signal?: AbortSignal) {
+    const query = new URLSearchParams(Object.entries(filters).filter(([, value]) => value !== ''))
+    const data = await request<{ servingNode: NodeId; events: TripEvent[]; nextCursor: string | null }>(`/api/events?${query}`, { signal })
+    return { ...data, events: data.events.map(displayEvent) }
+  },
+  async getMetrics(nodeId: NodeId, from: string, to: string, signal?: AbortSignal) {
+    const query = new URLSearchParams({ nodeId: String(nodeId), from, to })
+    const data = await request<{ servingNode: NodeId; series: DailyVolume[]; activity: TripEvent[]; transactions: number; replications: number; failures: number }>(`/api/metrics?${query}`, { signal })
+    return { ...data, activity: data.activity.map(displayEvent) }
+  },
   async getNodeSummary(signal?: AbortSignal) {
     return request<{ nodes: { nodeId: NodeId; recordCount: number | null }[] }>('/api/nodes/summary', { signal })
   },

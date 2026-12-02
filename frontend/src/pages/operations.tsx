@@ -88,8 +88,64 @@ export function ActivityPage({ kind }: { kind?: Activity['kind'] }) {
   const title = kind === 'Transaction' ? 'Transactions' : kind === 'Replication' ? 'Replication' : 'Activity Logs'
   return <div className="inner-page">
     <PageHeading title={title} />
-    {kind ? <p className="panel empty-state">No live {title.toLowerCase()} feed is available.</p> : <RecoveryLogs />}
+    {kind === 'Transaction' || kind === 'Replication' ? <TripEventFeed key={kind} kind={kind} /> : <LiveActivityLogs />}
   </div>
+}
+
+function LiveActivityLogs() {
+  const [params, setParams] = useSearchParams()
+  const recovery = params.get('feed') === 'recovery'
+  return <>
+    <div className="panel table-toolbar standalone-toolbar">
+      <select aria-label="Activity feed" value={recovery ? 'recovery' : 'trips'} onChange={(event) => setParams({ feed: event.target.value })}>
+        <option value="trips">Trip and replication events</option>
+        <option value="recovery">Recovery entries</option>
+      </select>
+    </div>
+    {recovery ? <RecoveryLogs /> : <TripEventFeed />}
+  </>
+}
+
+function TripEventFeed({ kind }: { kind?: 'Transaction' | 'Replication' }) {
+  const [nodeId, setNode] = useState('')
+  const [from, setFrom] = useState('')
+  const [to, setTo] = useState('')
+  const [cursors, setCursors] = useState([''])
+  const invalid = Boolean(from && to && from > to)
+  const filters = { kind: kind?.toLowerCase() ?? '', nodeId, from, to, before: cursors.at(-1) ?? '' }
+  const query = useQuery({
+    queryKey: ['trip-events', filters],
+    queryFn: ({ signal }) => taxiApi.getEvents(filters, signal),
+    enabled: !invalid,
+    refetchInterval: cursors.length === 1 ? 10_000 : false,
+    retry: false,
+  })
+
+  return <>
+    <div className="panel table-toolbar standalone-toolbar">
+      <select aria-label="Filter by node" value={nodeId} onChange={(event) => { setNode(event.target.value); setCursors(['']) }}>
+        <option value="">All nodes</option>
+        {nodeIds.map((id) => <option key={id} value={id}>Node {id}</option>)}
+      </select>
+      <label>From <input type="date" value={from} onChange={(event) => { setFrom(event.target.value); setCursors(['']) }} /></label>
+      <label>To <input type="date" value={to} onChange={(event) => { setTo(event.target.value); setCursors(['']) }} /></label>
+      {query.data && <span>Recorded by Node {query.data.servingNode} · UTC</span>}
+    </div>
+    {invalid && <p className="panel empty-state" role="alert">The start date must precede the end date.</p>}
+    {!invalid && query.isPending && <p className="panel empty-state" role="status">Loading events…</p>}
+    {query.isError && <p className="panel empty-state" role="alert">{query.error.message} <button className="text-action" onClick={() => void query.refetch()}>Try again</button></p>}
+    {query.data && <ActivityList events={query.data.events} />}
+    {(query.data || cursors.length > 1) && <div className="pagination">
+      <span>Page {cursors.length}</span>
+      <div>
+        <Button variant="outline" disabled={cursors.length === 1} onClick={() => setCursors(cursors.slice(0, -1))}>Previous</Button>
+        <Button variant="outline" disabled={!query.data?.nextCursor} onClick={() => {
+          const next = query.data?.nextCursor
+          if (next) setCursors([...cursors, next])
+        }}>Next</Button>
+      </div>
+    </div>}
+  </>
 }
 
 function DemoActivityPage({ kind }: { kind?: Activity['kind'] }) {

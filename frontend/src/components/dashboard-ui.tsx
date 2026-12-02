@@ -44,8 +44,8 @@ export function ActivityList({ events, showLink = false }: { events: Activity[];
         <ul className="event-list">
           {events.map((event) => (
             <li key={event.id}>
-              <div><strong>{event.title}</strong><small>{event.kind} · Node {event.source}{event.destination && ` → Node ${event.destination}`}</small></div>
-              <div className="event-outcome"><span>{event.outcome}</span><small>Jun {event.day}, {event.time}</small></div>
+              <div><strong>{event.title}</strong><small>{event.kind}{event.timestamp ? ' · Recorded by' : ' ·'} Node {event.source}{event.destination && (event.timestamp ? ` · Target node ${event.destination}` : ` → Node ${event.destination}`)}</small></div>
+              <div className="event-outcome"><span>{event.outcome}</span><small>{event.timestamp ? `${event.timestamp} UTC` : `Jun ${event.day}, ${event.time}`}</small></div>
             </li>
           ))}
         </ul>

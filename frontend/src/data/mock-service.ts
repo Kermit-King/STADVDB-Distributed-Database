@@ -44,11 +44,12 @@ export type Activity = {
   id: string
   day: number
   time: string
+  timestamp?: string
   title: string
   kind: 'Transaction' | 'Replication' | 'Recovery'
   source: NodeId
   destination?: NodeId
-  outcome: 'Committed' | 'Succeeded' | 'Restored' | 'Rolled back'
+  outcome: 'Committed' | 'Succeeded' | 'Restored' | 'Rolled back' | 'Failed' | 'Queued for recovery'
 }
 
 const activity: Activity[] = [

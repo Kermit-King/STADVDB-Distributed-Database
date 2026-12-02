@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app.js';
+import { env } from '../src/config/env.js';
 import { pools } from '../src/db/pools.js';
 
 const trip = {
@@ -20,6 +21,7 @@ afterEach(() => vi.restoreAllMocks());
 
 describe('read fallback', () => {
   it('uses another node when the preferred node has no matching row', async () => {
+    vi.spyOn(pools[env.nodeId], 'execute').mockResolvedValue([] as never);
     const connection = (rows: typeof trip[]) => ({
       query: vi.fn(), beginTransaction: vi.fn(), execute: vi.fn().mockResolvedValue([rows]),
       commit: vi.fn(), rollback: vi.fn(), release: vi.fn(),

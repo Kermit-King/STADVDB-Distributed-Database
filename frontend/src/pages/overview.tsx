@@ -1,5 +1,5 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { CalendarDays, ChevronDown, Pause, Play, RefreshCw } from 'lucide-react'
 import { useSearchParams } from 'react-router'
 import { Area, AreaChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
@@ -32,9 +32,22 @@ export default function OverviewPage() {
   const selected = parseNodeId(params.get('node'))
   const period = periods.find(({ id }) => id === params.get('period')) ?? periods[0]
   const cluster = useCluster(!demoMode || playing ? 4_000 : false, true)
+  const [today, setToday] = useState(() => new Date().toISOString().slice(0, 10))
+  useEffect(() => {
+    if (demoMode) return
+    const timer = window.setInterval(() => setToday(new Date().toISOString().slice(0, 10)), 60_000)
+    return () => window.clearInterval(timer)
+  }, [])
+  const liveDays = params.get('days') === '30' ? 30 : 7
+  const from = new Date(Date.parse(today) - (liveDays - 1) * 86_400_000).toISOString().slice(0, 10)
   const overview = useQuery({
-    queryKey: ['node-overview', selected, period.id],
-    queryFn: () => taxiService.getNodeOverview(selected, period.start, period.end),
+    queryKey: ['node-overview', selected, demoMode ? period.id : from, today],
+    queryFn: async ({ signal }) => {
+      if (!demoMode) return taxiApi.getMetrics(selected, from, today, signal)
+      const demo = await taxiService.getNodeOverview(selected, period.start, period.end)
+      return { ...demo, servingNode: null, series: demo.series.map((point) => ({ ...point, day: `2026-06-${String(point.day).padStart(2, '0')}` })) }
+    },
+    refetchInterval: demoMode ? false : 10_000,
     placeholderData: keepPreviousData,
   })
   const summary = useQuery({
@@ -52,9 +65,9 @@ export default function OverviewPage() {
   const healthierNodes = cluster.data?.nodes.filter(({ status }) => status === 'Online').length
   const data = overview.data
   const refreshedAt = cluster.data ? new Date(cluster.data.refreshedAt) : null
-  const chartTicks = data?.series.filter(({ day }) => day === period.start || day === period.end || day % 3 === 0).map(({ day }) => day)
+  const formatDay = (day: string) => new Date(day).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
 
-  function changeFilter(key: 'node' | 'period', value: string) {
+  function changeFilter(key: 'node' | 'period' | 'days', value: string) {
     const next = new URLSearchParams(params)
     next.set(key, value)
     setParams(next)
@@ -83,7 +96,7 @@ export default function OverviewPage() {
         {demoMode && <button type="button" className="playback-button" onClick={() => setPlaying((wasPlaying) => !wasPlaying)}>
           {playing ? <><Pause size={14} aria-hidden="true" /> Pause demo</> : <><Play size={14} aria-hidden="true" /> Resume demo</>}
         </button>}
-        <button type="button" className="icon-button" title="Refresh node status" aria-label="Refresh node status" disabled={cluster.isFetching || summary.isFetching} onClick={() => { void cluster.refetch(); if (!demoMode) void summary.refetch() }}>
+        <button type="button" className="icon-button" title="Refresh node status" aria-label="Refresh node status" disabled={cluster.isFetching || summary.isFetching} onClick={() => { void cluster.refetch(); if (!demoMode) { void summary.refetch(); void overview.refetch() } }}>
           <RefreshCw size={17} className={cluster.isFetching ? 'refreshing' : undefined} aria-hidden="true" />
         </button>
       </PageHeading>
@@ -92,7 +105,7 @@ export default function OverviewPage() {
         <NodeTopology nodes={nodes} links={cluster.data.links} animate={playing} selected={selected} onSelect={(id) => changeFilter('node', String(id))} />
       ) : cluster.isPending && <p className="panel empty-state" role="status">Loading nodes…</p>}
 
-      {!demoMode && <p className="demo-label">Demo transaction metrics and recent activity</p>}
+      {!demoMode && data?.servingNode && <p className="demo-label">Activity recorded by Node {data.servingNode} · UTC</p>}
       {node && <section className="overview-details" aria-labelledby="node-details-title">
         <div className="details-heading">
           <div className="node-heading">
@@ -101,8 +114,8 @@ export default function OverviewPage() {
           </div>
           <label className="period-control">
             <CalendarDays size={17} aria-hidden="true" />
-            <select aria-label="Transaction period" value={period.id} onChange={(event) => changeFilter('period', event.target.value)}>
-              {periods.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
+            <select aria-label="Transaction period" value={demoMode ? period.id : liveDays} onChange={(event) => changeFilter(demoMode ? 'period' : 'days', event.target.value)}>
+              {demoMode ? periods.map((option) => <option key={option.id} value={option.id}>{option.label}</option>) : <><option value="7">Last 7 days</option><option value="30">Last 30 days</option></>}
             </select>
             <ChevronDown size={15} aria-hidden="true" />
           </label>
@@ -132,9 +145,9 @@ export default function OverviewPage() {
               <ResponsiveContainer width="100%" height="100%" minWidth={0}>
                 <AreaChart data={data.series} margin={{ top: 12, right: 18, bottom: 0, left: 0 }} accessibilityLayer>
                   <CartesianGrid vertical={false} stroke="#e9edf3" />
-                  <XAxis dataKey="day" ticks={chartTicks} interval="preserveStartEnd" tickFormatter={(day) => `Jun ${day}`} tickLine={false} axisLine={false} tickMargin={10} minTickGap={17} />
+                  <XAxis dataKey="day" interval="preserveStartEnd" tickFormatter={formatDay} tickLine={false} axisLine={false} tickMargin={10} minTickGap={17} />
                   <YAxis width={32} allowDecimals={false} tickLine={false} axisLine={false} />
-                  <Tooltip labelFormatter={(day) => `June ${day}`} />
+                  <Tooltip labelFormatter={(day) => formatDay(String(day))} />
                   <Area name="Transactions" type="monotone" dataKey="transactions" stroke="#2168f3" strokeWidth={2.4} fill="#2168f3" fillOpacity={0.09} isAnimationActive={false} />
                 </AreaChart>
               </ResponsiveContainer>

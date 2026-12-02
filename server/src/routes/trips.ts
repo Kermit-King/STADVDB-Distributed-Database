@@ -15,14 +15,16 @@ import {
   globalRead,
   globalUpdate,
   NotFoundError,
-  TripReadUnavailableError,
 } from '../services/concurrency.js';
 import {
   replicateInsert,
   ReplicationUnavailableError,
 } from '../services/replication.js';
 
+import { recordTripEvents } from './telemetry.js';
+
 export const tripsRoutes: FastifyPluginAsyncTypebox = async (app) => {
+  app.addHook('onSend', recordTripEvents);
   app.post(
     '/',
     {
@@ -71,7 +73,6 @@ export const tripsRoutes: FastifyPluginAsyncTypebox = async (app) => {
         response: {
           200: ReadTripResponseSchema,
           404: ErrorResponseSchema,
-          503: ErrorResponseSchema,
           500: ErrorResponseSchema,
         },
       },
@@ -92,9 +93,6 @@ export const tripsRoutes: FastifyPluginAsyncTypebox = async (app) => {
       } catch (err) {
         if (err instanceof NotFoundError) {
           return reply.code(404).send({ error: 'NOT_FOUND', message: err.message });
-        }
-        if (err instanceof TripReadUnavailableError) {
-          return reply.code(503).send({ error: 'SERVICE_UNAVAILABLE', message: err.message });
         }
         request.log.error(err, 'Failed to read trip');
         return reply.code(500).send({
