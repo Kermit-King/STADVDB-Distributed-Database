@@ -19,6 +19,7 @@ interface RecoveryLogRow extends RowDataPacket {
   operation: string;
   status: string | null;
   timestamp: string | null;
+  timestampEpoch: string | number | null;
 }
 
 export const reportingRoutes: FastifyPluginAsyncTypebox = async (app) => {
@@ -128,7 +129,7 @@ export const reportingRoutes: FastifyPluginAsyncTypebox = async (app) => {
     try {
       const [rows] = await pools[nodeId].execute<RecoveryLogRow[]>(
         `SELECT LogID AS logId, TxnID AS transactionId, TargetNodeID AS targetNode,
-                OperationType AS operation, Status AS status, \`Timestamp\` AS timestamp
+                OperationType AS operation, Status AS status, \`Timestamp\` AS timestamp, UNIX_TIMESTAMP(\`Timestamp\`) AS timestampEpoch
          FROM Recovery_Log ORDER BY LogID DESC LIMIT ? OFFSET ?`,
         [limit + 1, offset],
       );

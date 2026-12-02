@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { ArrowRight } from 'lucide-react'
 import { Link } from 'react-router'
@@ -33,6 +34,33 @@ export function NodeAvailability({ status }: { status: NodeStatus }) {
   return <Status tone={tone}>{status}</Status>
 }
 
+const eventDateOptions = {
+  month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit',
+  hourCycle: 'h23',
+} as const
+const utcTime = new Intl.DateTimeFormat('en-GB', { ...eventDateOptions, timeZone: 'UTC' })
+const philippineTime = new Intl.DateTimeFormat('en-GB', { ...eventDateOptions, timeZone: 'Asia/Manila' })
+const relativeTime = new Intl.RelativeTimeFormat('en', { numeric: 'auto' })
+
+export function EventTime({ timestamp }: { timestamp: string }) {
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 60_000)
+    return () => window.clearInterval(timer)
+  }, [])
+  const iso = timestamp.replace(' ', 'T')
+  const date = new Date(/(?:Z|[+-]\d{2}:?\d{2})$/i.test(iso) ? iso : `${iso}Z`)
+  if (Number.isNaN(date.getTime())) return <span>{timestamp}</span>
+  const minutes = Math.trunc((date.getTime() - now) / 60_000)
+  const absolute = Math.abs(minutes)
+  const age = absolute >= 1440 ? relativeTime.format(Math.trunc(minutes / 1440), 'day')
+    : absolute >= 60 ? relativeTime.format(Math.trunc(minutes / 60), 'hour')
+      : relativeTime.format(minutes, 'minute')
+  return <time dateTime={date.toISOString()} className="event-time">
+    <span>{utcTime.format(date)} UTC</span><span>{philippineTime.format(date)} PHT ({age})</span>
+  </time>
+}
+
 export function ActivityList({ events, showLink = false }: { events: Activity[]; showLink?: boolean }) {
   return (
     <section className="panel activity-panel" aria-labelledby="activity-title">
@@ -45,7 +73,7 @@ export function ActivityList({ events, showLink = false }: { events: Activity[];
           {events.map((event) => (
             <li key={event.id}>
               <div><strong>{event.title}</strong><small>{event.kind}{event.timestamp ? ' · Recorded by' : ' ·'} Node {event.source}{event.destination && (event.timestamp ? ` · Target node ${event.destination}` : ` → Node ${event.destination}`)}</small></div>
-              <div className="event-outcome"><span>{event.outcome}</span><small>{event.timestamp ? `${event.timestamp} UTC` : `Jun ${event.day}, ${event.time}`}</small></div>
+              <div className="event-outcome"><span>{event.outcome}</span><small>{event.timestamp ? <EventTime timestamp={event.timestamp} /> : `Jun ${event.day}, ${event.time}`}</small></div>
             </li>
           ))}
         </ul>

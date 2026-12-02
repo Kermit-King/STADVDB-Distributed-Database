@@ -36,6 +36,7 @@ type RecoveryLogApiRow = {
   operation: string
   status: string | null
   timestamp: string | null
+  timestampEpoch?: string | number | null
 }
 
 type ClusterHealth = { nodeId: NodeId; isolationLevel: string; nodes: Record<NodeId, { ok: boolean }> }

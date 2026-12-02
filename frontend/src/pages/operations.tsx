@@ -1,12 +1,12 @@
+import type { ReactNode } from 'react'
 import { useState } from 'react'
-import { NodeTopology } from '@/components/node-topology'
 import { BackendCases } from './backend-cases'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link, useSearchParams } from 'react-router'
-import { ActivityList, NodeAvailability, PageHeading } from '@/components/dashboard-ui'
+import { useSearchParams } from 'react-router'
+import { ActivityList, NodeAvailability, PageHeading, EventTime } from '@/components/dashboard-ui'
 import { Button } from '@/components/ui/button'
-import { clusterQueryKey, useCluster } from '@/data/cluster-query'
-import { connectedNode, scenarios, taxiService } from '@/data/mock-service'
+import { useCluster } from '@/data/cluster-query'
+import { taxiService } from '@/data/mock-service'
 import type { Activity, NodeId } from '@/data/mock-service'
 import { demoMode, taxiApi } from '@/data/taxi-api'
 
@@ -15,8 +15,8 @@ const recoveryPageSize = 25
 const nodeIds = [1, 2, 3] as const
 const pendingStatus = 'COMMITTED_LOCAL_PENDING_RECOVERY'
 
-function RecoveryLogs({ canReplay = false }: { canReplay?: boolean }) {
-  const [source, setSource] = useState<NodeId>()
+function RecoveryLogs({ canReplay = false, feedSelector }: { canReplay?: boolean; feedSelector?: ReactNode }) {
+  const [source, setSource] = useState<NodeId>(1)
   const [page, setPage] = useState(0)
   const client = useQueryClient()
   const query = useQuery({
@@ -38,13 +38,13 @@ function RecoveryLogs({ canReplay = false }: { canReplay?: boolean }) {
   return (
     <section className="panel" aria-label="Recovery logs">
       <div className="table-toolbar">
+        {feedSelector}
         <label>Source node{' '}
-          <select value={source ?? ''} disabled={replay.isPending} onChange={(event) => {
-            setSource(nodeIds.find((id) => String(id) === event.target.value))
+          <select value={source} disabled={replay.isPending} onChange={(event) => {
+            setSource(nodeIds.find((id) => String(id) === event.target.value) ?? 1)
             setPage(0)
             replay.reset()
           }}>
-            <option value="">Application node{!source && servingSource ? ` (Node ${servingSource})` : ''}</option>
             {nodeIds.map((id) => <option key={id} value={id}>Node {id}</option>)}
           </select>
         </label>
@@ -61,7 +61,7 @@ function RecoveryLogs({ canReplay = false }: { canReplay?: boolean }) {
               const target = nodeIds.find((id) => entry.targetNode.toLowerCase() === `node${id}`)
               const pending = entry.status === pendingStatus
               return <tr key={entry.logId}>
-                <td>{entry.timestamp?.replace('T', ' ') ?? '—'}</td>
+                <td>{entry.timestampEpoch != null ? <EventTime timestamp={new Date(Number(entry.timestampEpoch) * 1000).toISOString()} /> : entry.timestamp?.replace('T', ' ') ?? '—'}</td>
                 <td title={entry.transactionId}>{entry.transactionId.slice(0, 8)}</td>
                 <td>{entry.operation}</td>
                 <td>Node {query.data.sourceNode}</td>
@@ -97,18 +97,14 @@ export function ActivityPage({ kind }: { kind?: Activity['kind'] }) {
 function LiveActivityLogs() {
   const [params, setParams] = useSearchParams()
   const recovery = params.get('feed') === 'recovery'
-  return <>
-    <div className="panel table-toolbar standalone-toolbar">
-      <select aria-label="Activity feed" value={recovery ? 'recovery' : 'trips'} onChange={(event) => setParams({ feed: event.target.value })}>
-        <option value="trips">Trip and replication events</option>
-        <option value="recovery">Recovery entries</option>
-      </select>
-    </div>
-    {recovery ? <RecoveryLogs /> : <TripEventFeed />}
-  </>
+  const feedSelector = <select aria-label="Activity feed" value={recovery ? 'recovery' : 'trips'} onChange={(event) => setParams({ feed: event.target.value })}>
+    <option value="trips">Trip and replication events</option>
+    <option value="recovery">Recovery entries</option>
+  </select>
+  return recovery ? <RecoveryLogs feedSelector={feedSelector} /> : <TripEventFeed feedSelector={feedSelector} />
 }
 
-function TripEventFeed({ kind }: { kind?: 'Transaction' | 'Replication' }) {
+function TripEventFeed({ kind, feedSelector }: { kind?: 'Transaction' | 'Replication'; feedSelector?: ReactNode }) {
   const [nodeId, setNode] = useState('')
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
@@ -128,6 +124,7 @@ function TripEventFeed({ kind }: { kind?: 'Transaction' | 'Replication' }) {
 
   return <>
     <div className="panel table-toolbar standalone-toolbar">
+      {feedSelector}
       <label>Event source <select value={source ?? ''} onChange={(event) => {
         setSource(nodeIds.find((id) => String(id) === event.target.value))
         setPages([])
@@ -141,11 +138,11 @@ function TripEventFeed({ kind }: { kind?: 'Transaction' | 'Replication' }) {
       </select>
       <label>From <input type="date" value={from} onChange={(event) => { setFrom(event.target.value); setPages([]) }} /></label>
       <label>To <input type="date" value={to} onChange={(event) => { setTo(event.target.value); setPages([]) }} /></label>
-      {query.data && <span>{query.data.fallback && 'Default feed unavailable · '}Recorded by Node {query.data.servingNode} · UTC</span>}
     </div>
     {invalid && <p className="panel empty-state" role="alert">The start date must precede the end date.</p>}
     {!invalid && query.isPending && <p className="panel empty-state" role="status">Loading events…</p>}
     {query.isError && <p className="panel empty-state" role="alert">{servingSource ? `Events from Node ${servingSource} are unavailable. Choose another event source or retry.` : 'No event feed could be loaded. Choose a node or retry.'} <button className="text-action" onClick={() => void query.refetch()}>Try again</button></p>}
+    {query.data?.fallback && <p className="empty-state" role="status">Default feed unavailable. Showing events from Node {query.data.servingNode}.</p>}
     {query.data && <ActivityList events={query.data.events} />}
     {(query.data || pages.length > 0) && <div className="pagination">
       <span>Page {pages.length + 1}</span>
@@ -200,14 +197,12 @@ export function RecoveryPage() {
   const activity = useQuery({ queryKey: activityQueryKey, queryFn: () => taxiService.getActivity(), enabled: demoMode })
   return (
     <div className="inner-page">
-      <PageHeading title="Recovery" description="Check node availability and recovery events." showDemoLabel={demoMode}>
-        <Button asChild variant="outline"><Link to="/test-lab">Open Test Lab</Link></Button>
-      </PageHeading>
+      <PageHeading title="Recovery" description="Check node availability and recovery events." showDemoLabel={demoMode} />
       <section className="panel activity-panel" aria-labelledby="availability-title">
         <div className="section-heading"><h2 id="availability-title">Node availability</h2></div>
         {cluster.isPending && <p className="empty-state" role="status">Loading nodes…</p>}
         {cluster.isError && <p className="empty-state" role="alert">Unable to load node availability.</p>}
-        {cluster.data && <ul className="event-list">
+        {cluster.data && <ul className="recovery-node-row">
           {cluster.data.nodes.map((node) => <li key={node.id}><strong>Node {node.id} · {node.role}</strong><NodeAvailability status={node.status} /></li>)}
         </ul>}
       </section>
@@ -220,79 +215,11 @@ export function RecoveryPage() {
 }
 
 export function TestLabPage() {
-  const cluster = useCluster(false)
-  const [previewNode, setPreviewNode] = useState<NodeId>(1)
-  const client = useQueryClient()
-  const [feedback, setFeedback] = useState('')
-  const mutation = useMutation({
-    mutationFn: taxiService.setScenario,
-    onSuccess: async (_result, id) => {
-      await client.invalidateQueries({ queryKey: clusterQueryKey })
-      setFeedback(`Preview applied: ${scenarios.find((scenario) => scenario.id === id)?.label}.`)
-    },
-  })
-
   return (
     <div className="inner-page">
-      <PageHeading title="Test Lab" description="Run database test cases and preview node availability." showDemoLabel={demoMode} />
+      <PageHeading title="Test Lab" showDemoLabel={demoMode} />
       <section className="test-lab-group" aria-labelledby="backend-cases-heading">
-        <h2 id="backend-cases-heading">Backend cases</h2>
         <BackendCases />
-      </section>
-      <section className="test-lab-group" aria-labelledby="visual-tests-heading">
-        <h2 id="visual-tests-heading">Visual tests</h2>
-        <section className="panel activity-panel" aria-labelledby="scenario-title">
-          <div className="section-heading"><h2 id="scenario-title">Availability previews</h2></div>
-          {cluster.isPending && <p className="empty-state" role="status">Loading current preview…</p>}
-          {cluster.isError && <p className="empty-state" role="alert">Unable to load the current preview.</p>}
-          {cluster.data && <div className="availability-preview">
-            <NodeTopology
-              nodes={cluster.data.nodes.map((node) => ({ ...node, recordCount: node.status === 'Offline' ? null : node.recordCount }))}
-              links={cluster.data.links}
-              selected={previewNode}
-              onSelect={setPreviewNode}
-              animate={false}
-            />
-          </div>}
-          <ul className="event-list">
-            {scenarios.map((scenario) => <li key={scenario.id}>
-              <div><strong>{scenario.label}</strong><small>{scenario.description}</small></div>
-              <Button variant="outline" disabled={cluster.data?.scenario === scenario.id || mutation.isPending} onClick={() => { setFeedback(''); mutation.mutate(scenario.id) }}>
-                {cluster.data?.scenario === scenario.id ? 'Active preview' : 'Apply preview'}
-              </Button>
-            </li>)}
-          </ul>
-        </section>
-        {mutation.isError && <p role="alert" className="form-error">{mutation.error.message}</p>}
-        <div role="status" className={feedback ? 'save-feedback' : 'sr-only'}>{feedback}</div>
-        {demoMode && <Link className="inline-link" to="/">View Overview</Link>}
-      </section>
-    </div>
-  )
-}
-
-export function SettingsPage() {
-  const health = useQuery({
-    queryKey: ['server-health'],
-    queryFn: ({ signal }) => taxiApi.getHealth(signal),
-    enabled: !demoMode,
-    refetchInterval: 15_000,
-  })
-  return (
-    <div className="inner-page">
-      <PageHeading title="Settings" showDemoLabel={demoMode} />
-      <section className="panel activity-panel" aria-labelledby="connection-title">
-        <div className="section-heading"><h2 id="connection-title">Connection</h2></div>
-        <dl className="event-list settings-list">
-          <div><dt>Application instance</dt><dd>{demoMode ? `Node ${connectedNode} · Central` : health.data ? `Node ${health.data.nodeId}` : '—'}</dd></div>
-          <div><dt>Data source</dt><dd>{demoMode ? 'Local demo fixtures' : 'Fastify API'}</dd></div>
-          {!demoMode && health.data && <div><dt>Serving node database</dt><dd>
-            <NodeAvailability status={health.data.nodes[health.data.nodeId].ok ? 'Online' : 'Offline'} />
-          </dd></div>}
-          {!demoMode && <div><dt>Default isolation level</dt><dd>{health.data?.isolationLevel ?? '—'}</dd></div>}
-        </dl>
-        {!demoMode && health.isPending && <p className="empty-state" role="status">Loading connection details…</p>}
-        {!demoMode && health.isError && <p className="empty-state" role="alert">{health.error.message} <button className="text-action" onClick={() => void health.refetch()}>Try again</button></p>}
       </section>
     </div>
   )

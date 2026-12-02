@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router'
-import { ArrowLeftRight, CarFront, ChevronDown, ClipboardList, FlaskConical, House, Layers3, Menu, RefreshCcw, Settings } from 'lucide-react'
+import { ArrowLeftRight, CarFront, ChevronDown, ClipboardList, FlaskConical, House, Layers3, Menu, RefreshCcw } from 'lucide-react'
 
 const navigation = [
   { to: '/', label: 'Overview', icon: House },
@@ -10,7 +10,6 @@ const navigation = [
   { to: '/recovery', label: 'Recovery', icon: RefreshCcw },
   { to: '/test-lab', label: 'Test Lab', icon: FlaskConical },
   { to: '/activity', label: 'Activity Logs', icon: ClipboardList },
-  { to: '/settings', label: 'Settings', icon: Settings },
 ]
 
 export function AppShell() {

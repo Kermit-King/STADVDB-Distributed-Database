@@ -178,12 +178,13 @@ export function BackendCases() {
     },
   })
 
-  return <section className="panel activity-panel" aria-labelledby="backend-cases-heading">
+  return <div className="panel activity-panel backend-case-panel">
+    <div className="section-heading"><h2 id="backend-cases-heading">Backend cases</h2></div>
     {isRead && <p className="empty-state">{demoMode
       ? 'Switch to live mode to compare the trip on Node 1 and its partition.'
       : 'Choose a trip stored on Node 1 and the selected partition.'}</p>}
     {!isRead && !sandbox && <p className="empty-state">Run these cases from a local frontend connected to a dedicated test cluster. The cases create test trips and may replay queued writes.</p>}
-    <form className="table-toolbar" onSubmit={(event) => { event.preventDefault(); if (canRun && !run.isPending) run.mutate() }}>
+    <form className="table-toolbar backend-case-form" onSubmit={(event) => { event.preventDefault(); if (canRun && !run.isPending) run.mutate() }}>
       <label>Case <select value={selected} disabled={run.isPending} onChange={(event) => {
         const next = cases.find(({ id }) => id === event.target.value)
         if (next) { setSelected(next.id); run.reset() }
@@ -208,5 +209,5 @@ export function BackendCases() {
         {result.evidence.map((line, step) => <small key={step}>{line}</small>)}
       </div></li>)}
     </ol>}
-  </section>
+  </div>
 }
