@@ -1,3 +1,4 @@
+import { isNodeUnavailableError } from '../services/replication.js';
 import { randomUUID } from 'node:crypto';
 import type { FastifyPluginAsyncTypebox } from '@fastify/type-provider-typebox';
 import type { onSendHookHandler } from 'fastify';
@@ -47,6 +48,17 @@ interface DailyRow extends RowDataPacket {
 }
 
 export const telemetryRoutes: FastifyPluginAsyncTypebox = async (app) => {
+  app.setErrorHandler((error, request, reply) => {
+    if (isNodeUnavailableError(error)) {
+      request.log.warn({ err: error, nodeId: env.nodeId }, 'Telemetry source unavailable');
+      return reply.code(503).send({
+        error: 'TELEMETRY_UNAVAILABLE',
+        message: `Telemetry from Node ${env.nodeId} is temporarily unavailable.`,
+      });
+    }
+    return reply.send(error);
+  });
+
   app.get('/events', {
     schema: { querystring: Type.Object({
       kind: Type.Optional(Type.Union([Type.Literal('transaction'), Type.Literal('replication')])),

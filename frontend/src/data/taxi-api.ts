@@ -78,6 +78,28 @@ function displayEvent(event: TripEvent): Activity {
   }
 }
 
+async function readTelemetry<T extends object>(path: string, signal?: AbortSignal, source?: NodeId, preferred?: NodeId) {
+  if (source !== undefined) return { ...await request<T>(`/api/node${source}${path}`, { signal }), fallback: false }
+  try {
+    return { ...await request<T>(path, { signal }), fallback: false }
+  } catch (error) {
+    // Older deployments return 500 when their telemetry database is unreachable.
+    if (!(error instanceof ApiError) || ![500, 502, 503, 504].includes(error.status)) throw error
+    const health = await getHealth(signal).catch(() => undefined)
+    if (health && health.nodes[health.nodeId].ok && error.status === 500) throw error
+    const candidates = [...new Set<NodeId>([...(preferred ? [preferred] : []), 1, 2, 3])]
+    for (const node of candidates) {
+      if (health && (node === health.nodeId || !health.nodes[node].ok)) continue
+      try {
+        return { ...await request<T>(`/api/node${node}${path}`, { signal }), fallback: true }
+      } catch {
+        if (signal?.aborted) throw signal.reason
+      }
+    }
+    throw error
+  }
+}
+
 export const taxiApi = {
   getHealth,
   readTripForCase(tripId: number, sourceNode: NodeId, isolationLevel: IsolationLevel, signal?: AbortSignal) {
@@ -91,14 +113,14 @@ export const taxiApi = {
       attempts: number
     } }>(`/api/trips/${tripId}?${query}`, { signal })
   },
-  async getEvents(filters: { kind: string; nodeId: string; from: string; to: string; before: string }, signal?: AbortSignal) {
+  async getEvents(filters: { kind: string; nodeId: string; from: string; to: string; before: string }, signal?: AbortSignal, source?: NodeId) {
     const query = new URLSearchParams(Object.entries(filters).filter(([, value]) => value !== ''))
-    const data = await request<{ servingNode: NodeId; events: TripEvent[]; nextCursor: string | null }>(`/api/events?${query}`, { signal })
+    const data = await readTelemetry<{ servingNode: NodeId; events: TripEvent[]; nextCursor: string | null }>(`/api/events?${query}`, signal, source)
     return { ...data, events: data.events.map(displayEvent) }
   },
   async getMetrics(nodeId: NodeId, from: string, to: string, signal?: AbortSignal) {
     const query = new URLSearchParams({ nodeId: String(nodeId), from, to })
-    const data = await request<{ servingNode: NodeId; series: DailyVolume[]; activity: TripEvent[]; transactions: number; replications: number; failures: number }>(`/api/metrics?${query}`, { signal })
+    const data = await readTelemetry<{ servingNode: NodeId; series: DailyVolume[]; activity: TripEvent[]; transactions: number; replications: number; failures: number }>(`/api/metrics?${query}`, signal, undefined, nodeId)
     return { ...data, activity: data.activity.map(displayEvent) }
   },
   async getNodeSummary(signal?: AbortSignal) {

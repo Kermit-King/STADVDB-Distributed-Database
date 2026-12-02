@@ -46,3 +46,23 @@ it('returns zero-filled daily metrics and only counts completed replications', a
     await app.close();
   }
 });
+
+it('returns 503 for a disconnected telemetry store and keeps unexpected errors as 500', async () => {
+  const execute = vi.spyOn(pools[env.nodeId], 'execute')
+    .mockRejectedValueOnce(Object.assign(new Error('Connection refused'), { code: 'ECONNREFUSED' }))
+    .mockRejectedValueOnce(Object.assign(new Error('Connection refused'), { code: 'ECONNREFUSED' }))
+    .mockRejectedValueOnce(Object.assign(new Error('SQL error'), { code: 'ER_BAD_FIELD_ERROR' }));
+  const app = Fastify();
+  await app.register(telemetryRoutes);
+  try {
+    for (const path of ['/events', '/metrics?nodeId=2&from=2026-06-01&to=2026-06-02']) {
+      const response = await app.inject(path);
+      expect(response.statusCode).toBe(503);
+      expect(response.json().error).toBe('TELEMETRY_UNAVAILABLE');
+    }
+    expect((await app.inject('/events')).statusCode).toBe(500);
+    expect(execute).toHaveBeenCalledTimes(3);
+  } finally {
+    await app.close();
+  }
+});

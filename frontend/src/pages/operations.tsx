@@ -112,38 +112,48 @@ function TripEventFeed({ kind }: { kind?: 'Transaction' | 'Replication' }) {
   const [nodeId, setNode] = useState('')
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
-  const [cursors, setCursors] = useState([''])
+  const [source, setSource] = useState<NodeId>()
+  const [pages, setPages] = useState<{ before: string; source: NodeId }[]>([])
+  const page = pages.at(-1)
+  const servingSource = page?.source ?? source
   const invalid = Boolean(from && to && from > to)
-  const filters = { kind: kind?.toLowerCase() ?? '', nodeId, from, to, before: cursors.at(-1) ?? '' }
+  const filters = { kind: kind?.toLowerCase() ?? '', nodeId, from, to, before: page?.before ?? '' }
   const query = useQuery({
-    queryKey: ['trip-events', filters],
-    queryFn: ({ signal }) => taxiApi.getEvents(filters, signal),
+    queryKey: ['trip-events', filters, servingSource],
+    queryFn: ({ signal }) => taxiApi.getEvents(filters, signal, servingSource),
     enabled: !invalid,
-    refetchInterval: cursors.length === 1 ? 10_000 : false,
+    refetchInterval: pages.length === 0 ? 10_000 : false,
     retry: false,
   })
 
   return <>
     <div className="panel table-toolbar standalone-toolbar">
-      <select aria-label="Filter by node" value={nodeId} onChange={(event) => { setNode(event.target.value); setCursors(['']) }}>
-        <option value="">All nodes</option>
+      <label>Event source <select value={source ?? ''} onChange={(event) => {
+        setSource(nodeIds.find((id) => String(id) === event.target.value))
+        setPages([])
+      }}>
+        <option value="">Automatic</option>
+        {nodeIds.map((id) => <option key={id} value={id}>Node {id}</option>)}
+      </select></label>
+      <select aria-label="Filter by event node" value={nodeId} onChange={(event) => { setNode(event.target.value); setPages([]) }}>
+        <option value="">All event nodes</option>
         {nodeIds.map((id) => <option key={id} value={id}>Node {id}</option>)}
       </select>
-      <label>From <input type="date" value={from} onChange={(event) => { setFrom(event.target.value); setCursors(['']) }} /></label>
-      <label>To <input type="date" value={to} onChange={(event) => { setTo(event.target.value); setCursors(['']) }} /></label>
-      {query.data && <span>Recorded by Node {query.data.servingNode} · UTC</span>}
+      <label>From <input type="date" value={from} onChange={(event) => { setFrom(event.target.value); setPages([]) }} /></label>
+      <label>To <input type="date" value={to} onChange={(event) => { setTo(event.target.value); setPages([]) }} /></label>
+      {query.data && <span>{query.data.fallback && 'Default feed unavailable · '}Recorded by Node {query.data.servingNode} · UTC</span>}
     </div>
     {invalid && <p className="panel empty-state" role="alert">The start date must precede the end date.</p>}
     {!invalid && query.isPending && <p className="panel empty-state" role="status">Loading events…</p>}
-    {query.isError && <p className="panel empty-state" role="alert">The serving API could not load this event feed. <button className="text-action" onClick={() => void query.refetch()}>Try again</button></p>}
+    {query.isError && <p className="panel empty-state" role="alert">{servingSource ? `Events from Node ${servingSource} are unavailable. Choose another event source or retry.` : 'No event feed could be loaded. Choose a node or retry.'} <button className="text-action" onClick={() => void query.refetch()}>Try again</button></p>}
     {query.data && <ActivityList events={query.data.events} />}
-    {(query.data || cursors.length > 1) && <div className="pagination">
-      <span>Page {cursors.length}</span>
+    {(query.data || pages.length > 0) && <div className="pagination">
+      <span>Page {pages.length + 1}</span>
       <div>
-        <Button variant="outline" disabled={cursors.length === 1} onClick={() => setCursors(cursors.slice(0, -1))}>Previous</Button>
+        <Button variant="outline" disabled={pages.length === 0} onClick={() => setPages(pages.slice(0, -1))}>Previous</Button>
         <Button variant="outline" disabled={!query.data?.nextCursor} onClick={() => {
-          const next = query.data?.nextCursor
-          if (next) setCursors([...cursors, next])
+          const data = query.data
+          if (data?.nextCursor) setPages([...pages, { before: data.nextCursor, source: data.servingNode }])
         }}>Next</Button>
       </div>
     </div>}
