@@ -6,12 +6,17 @@ import { Button } from '@/components/ui/button'
 import { clusterQueryKey, useCluster } from '@/data/cluster-query'
 import { connectedNode, scenarios, taxiService } from '@/data/mock-service'
 import type { Activity } from '@/data/mock-service'
+import { demoMode, taxiApi } from '@/data/taxi-api'
 
-const activityQueryKey = ['activity'] as const
+const activityQueryKey = [demoMode ? 'activity-demo' : 'activity-live'] as const
+
+function fetchActivity(signal?: AbortSignal) {
+  return demoMode ? taxiService.getActivity() : taxiApi.getRecoveryLogs(undefined, signal)
+}
 
 export function ActivityPage({ kind }: { kind?: Activity['kind'] }) {
   const [params, setParams] = useSearchParams()
-  const query = useQuery({ queryKey: activityQueryKey, queryFn: taxiService.getActivity })
+  const query = useQuery({ queryKey: activityQueryKey, queryFn: ({ signal }) => fetchActivity(signal) })
   const term = params.get('q') ?? ''
   const node = params.get('node') ?? ''
   const title = kind === 'Transaction' ? 'Transactions' : kind === 'Replication' ? 'Replication' : 'Activity Logs'
@@ -30,7 +35,7 @@ export function ActivityPage({ kind }: { kind?: Activity['kind'] }) {
 
   return (
     <div className="inner-page">
-      <PageHeading title={title} description={description} />
+      <PageHeading title={title} description={description} showDemoLabel={demoMode} />
       <div className="panel table-toolbar standalone-toolbar">
         <input type="search" aria-label="Search events" placeholder="Search events…" value={term} onChange={(event) => setFilter('q', event.target.value)} />
         <select aria-label="Filter events by node" value={node} onChange={(event) => setFilter('node', event.target.value)}>
@@ -45,11 +50,11 @@ export function ActivityPage({ kind }: { kind?: Activity['kind'] }) {
 }
 
 export function RecoveryPage() {
-  const cluster = useCluster()
-  const activity = useQuery({ queryKey: activityQueryKey, queryFn: taxiService.getActivity })
+  const cluster = useCluster(15_000, true)
+  const activity = useQuery({ queryKey: activityQueryKey, queryFn: ({ signal }) => fetchActivity(signal) })
   return (
     <div className="inner-page">
-      <PageHeading title="Recovery" description="Check node availability and recovery events.">
+      <PageHeading title="Recovery" description="Check node availability and recovery events." showDemoLabel={demoMode}>
         <Button asChild variant="outline"><Link to="/test-lab">Open Test Lab</Link></Button>
       </PageHeading>
       <section className="panel activity-panel" aria-labelledby="availability-title">

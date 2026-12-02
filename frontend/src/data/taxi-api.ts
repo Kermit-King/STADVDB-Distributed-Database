@@ -1,5 +1,5 @@
 import { nodes } from './mock-service'
-import type { NodeId, NodeStatus, Trip, TripInput } from './mock-service'
+import type { Activity, NodeId, NodeStatus, Trip, TripInput } from './mock-service'
 
 export const demoMode = import.meta.env.VITE_DATA_MODE === 'demo'
 const base = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '')
@@ -18,6 +18,46 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
 
 type ApiTrip = Omit<Trip, 'total_amount' | 'trip_distance'> & { total_amount: number; trip_distance: number }
 type TripResult = { trip: ApiTrip; meta: { pendingRecoveryNodes?: number[] } }
+type RecoveryLogApiRow = {
+  logId: number
+  transactionId: string
+  targetNode: string
+  operation: string
+  status: string | null
+  timestamp: string | null
+}
+
+function parseNodeId(targetNode: string): NodeId {
+  if (targetNode.includes('2')) return 2
+  if (targetNode.includes('3')) return 3
+  return 1
+}
+
+function toActivity(row: RecoveryLogApiRow): Activity {
+  const date = row.timestamp ? new Date(row.timestamp) : new Date()
+  const valid = !Number.isNaN(date.getTime())
+  const day = valid ? date.getDate() : 1
+  const time = valid
+    ? `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
+    : '--:--'
+  const statusUpper = (row.status ?? '').toUpperCase()
+  const outcome: Activity['outcome'] =
+    statusUpper.includes('SYNC') || statusUpper.includes('COMPLET') || statusUpper.includes('RESTOR')
+      ? 'Restored'
+      : statusUpper.includes('ROLL') || statusUpper.includes('FAIL')
+        ? 'Rolled back'
+        : 'Committed'
+
+  return {
+    id: `LOG-${row.logId}`,
+    day,
+    time,
+    title: `${row.operation} (${row.transactionId.slice(0, 8)})`,
+    kind: 'Recovery',
+    source: parseNodeId(row.targetNode),
+    outcome,
+  }
+}
 
 export function toDisplayTrip(trip: ApiTrip): Trip {
   return { ...trip, total_amount: String(trip.total_amount), trip_distance: String(trip.trip_distance) }
@@ -48,5 +88,10 @@ export const taxiApi = {
   },
   deleteTrip(id: number) {
     return request<{ meta: TripResult['meta']; trip?: never }>(`/api/trips/${id}`, { method: 'DELETE' })
+  },
+  async getRecoveryLogs(sourceNode?: NodeId, signal?: AbortSignal): Promise<Activity[]> {
+    const query = sourceNode ? `?sourceNode=${sourceNode}` : ''
+    const data = await request<{ logs: RecoveryLogApiRow[] }>(`/api/recovery/logs${query}`, { signal })
+    return data.logs.map(toActivity)
   },
 }
