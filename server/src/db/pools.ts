@@ -17,6 +17,7 @@ function createNodePool(nodeId: NodeId): Pool {
     enableKeepAlive: true,
     keepAliveInitialDelay: 0,
     dateStrings: true,
+    allowPublicKeyRetrieval: true,
   });
 }
 
