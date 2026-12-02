@@ -79,25 +79,62 @@ function displayEvent(event: TripEvent): Activity {
   }
 }
 
-async function readTelemetry<T extends object>(path: string, signal?: AbortSignal, source?: NodeId, preferred?: NodeId) {
-  if (source !== undefined) return { ...await request<T>(`/api/node${source}${path}`, { signal }), fallback: false }
+async function telemetryFallbackNodes(error: unknown, signal?: AbortSignal, preferred?: NodeId) {
+  // Older deployments return 500 when their telemetry database is unreachable.
+  if (!(error instanceof ApiError) || ![500, 502, 503, 504].includes(error.status)) throw error
+  const health = await getHealth(signal).catch(() => undefined)
+  if (signal?.aborted) throw signal.reason
+  if (health && health.nodes[health.nodeId].ok && error.status === 500) throw error
+  const candidates = [...new Set<NodeId>([...(preferred ? [preferred] : []), 1, 2, 3])]
+  return candidates.filter((node) => !health || (node !== health.nodeId && health.nodes[node].ok))
+}
+
+async function readTelemetry<T extends object>(path: string, signal?: AbortSignal, preferred?: NodeId) {
   try {
-    return { ...await request<T>(path, { signal }), fallback: false }
+    return await request<T>(path, { signal })
   } catch (error) {
-    // Older deployments return 500 when their telemetry database is unreachable.
-    if (!(error instanceof ApiError) || ![500, 502, 503, 504].includes(error.status)) throw error
-    const health = await getHealth(signal).catch(() => undefined)
-    if (health && health.nodes[health.nodeId].ok && error.status === 500) throw error
-    const candidates = [...new Set<NodeId>([...(preferred ? [preferred] : []), 1, 2, 3])]
-    for (const node of candidates) {
-      if (health && (node === health.nodeId || !health.nodes[node].ok)) continue
+    for (const node of await telemetryFallbackNodes(error, signal, preferred)) {
       try {
-        return { ...await request<T>(`/api/node${node}${path}`, { signal }), fallback: true }
+        return await request<T>(`/api/node${node}${path}`, { signal })
       } catch {
         if (signal?.aborted) throw signal.reason
       }
     }
     throw error
+  }
+}
+
+const eventPageSize = 25
+type EventFeed = { servingNode: NodeId; events: TripEvent[]; nextCursor: string | null; before: string }
+type EventCursor = { node: NodeId; before: string }
+export type EventPage = { sources: NodeId[]; cursors: EventCursor[]; fallback: boolean }
+type EventFilters = { kind: string; nodeId: string; from: string; to: string }
+
+function fetchEventFeed(filters: EventFilters, signal?: AbortSignal, source?: NodeId, before = '') {
+  const query = new URLSearchParams(Object.entries(filters).filter(([, value]) => value !== ''))
+  query.set('limit', String(eventPageSize))
+  if (before) query.set('before', before)
+  const prefix = source === undefined ? '' : `/api/node${source}`
+  return request<Omit<EventFeed, 'before'>>(`${prefix}/api/events?${query}`, { signal }).then((feed) => ({ ...feed, before }))
+}
+
+function combineEventFeeds(feeds: EventFeed[], sources: NodeId[], fallback: boolean) {
+  const rows = feeds.flatMap((feed) => feed.events.map((event) => ({ event, node: feed.servingNode })))
+  rows.sort((left, right) => right.event.timestamp.localeCompare(left.event.timestamp) ||
+    left.node - right.node || right.event.id.length - left.event.id.length || right.event.id.localeCompare(left.event.id))
+  const visible = rows.slice(0, eventPageSize)
+  const cursors = feeds.flatMap((feed) => {
+    const emitted = visible.filter(({ node }) => node === feed.servingNode)
+    if (!feed.nextCursor && emitted.length === feed.events.length) return []
+    // Advance each node only past events that made it into the combined page.
+    const before = emitted.at(-1)?.event.id ?? feed.before
+    return [{ node: feed.servingNode, before }]
+  })
+  return {
+    events: visible.map(({ event, node }) => displayEvent({ ...event, id: `${node}:${event.id}` })),
+    sources,
+    fallback,
+    nextPage: cursors.length ? { sources, cursors, fallback } : null,
   }
 }
 
@@ -114,14 +151,27 @@ export const taxiApi = {
       attempts: number
     } }>(`/api/trips/${tripId}?${query}`, { signal })
   },
-  async getEvents(filters: { kind: string; nodeId: string; from: string; to: string; before: string }, signal?: AbortSignal, source?: NodeId) {
-    const query = new URLSearchParams(Object.entries(filters).filter(([, value]) => value !== ''))
-    const data = await readTelemetry<{ servingNode: NodeId; events: TripEvent[]; nextCursor: string | null }>(`/api/events?${query}`, signal, source)
-    return { ...data, events: data.events.map(displayEvent) }
+  async getEvents(filters: EventFilters, signal?: AbortSignal, source?: NodeId, page?: EventPage) {
+    if (page) {
+      const feeds = await Promise.all(page.cursors.map(({ node, before }) => fetchEventFeed(filters, signal, node, before)))
+      return combineEventFeeds(feeds, page.sources, page.fallback)
+    }
+    try {
+      const feed = await fetchEventFeed(filters, signal, source)
+      return combineEventFeeds([feed], [feed.servingNode], false)
+    } catch (error) {
+      if (source !== undefined) throw error
+      const nodes = await telemetryFallbackNodes(error, signal)
+      const results = await Promise.allSettled(nodes.map((node) => fetchEventFeed(filters, signal, node)))
+      const feeds = results.flatMap((result) => result.status === 'fulfilled' ? [result.value] : [])
+      if (signal?.aborted) throw signal.reason
+      if (!feeds.length) throw error
+      return combineEventFeeds(feeds, feeds.map(({ servingNode }) => servingNode), true)
+    }
   },
   async getMetrics(nodeId: NodeId, from: string, to: string, signal?: AbortSignal) {
     const query = new URLSearchParams({ nodeId: String(nodeId), from, to })
-    const data = await readTelemetry<{ servingNode: NodeId; series: DailyVolume[]; activity: TripEvent[]; transactions: number; replications: number; failures: number }>(`/api/metrics?${query}`, signal, undefined, nodeId)
+    const data = await readTelemetry<{ servingNode: NodeId; series: DailyVolume[]; activity: TripEvent[]; transactions: number; replications: number; failures: number }>(`/api/metrics?${query}`, signal, nodeId)
     return { ...data, activity: data.activity.map(displayEvent) }
   },
   async getNodeSummary(signal?: AbortSignal) {

@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button'
 import { useCluster } from '@/data/cluster-query'
 import { taxiService } from '@/data/mock-service'
 import type { Activity, NodeId } from '@/data/mock-service'
+import type { EventPage } from '@/data/taxi-api'
 import { demoMode, taxiApi } from '@/data/taxi-api'
 
 const activityQueryKey = ['activity-demo'] as const
@@ -109,14 +110,13 @@ function TripEventFeed({ kind, feedSelector }: { kind?: 'Transaction' | 'Replica
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
   const [source, setSource] = useState<NodeId>()
-  const [pages, setPages] = useState<{ before: string; source: NodeId }[]>([])
+  const [pages, setPages] = useState<EventPage[]>([])
   const page = pages.at(-1)
-  const servingSource = page?.source ?? source
   const invalid = Boolean(from && to && from > to)
-  const filters = { kind: kind?.toLowerCase() ?? '', nodeId, from, to, before: page?.before ?? '' }
+  const filters = { kind: kind?.toLowerCase() ?? '', nodeId, from, to }
   const query = useQuery({
-    queryKey: ['trip-events', filters, servingSource],
-    queryFn: ({ signal }) => taxiApi.getEvents(filters, signal, servingSource),
+    queryKey: ['trip-events', filters, source, page],
+    queryFn: ({ signal }) => taxiApi.getEvents(filters, signal, source, page),
     enabled: !invalid,
     refetchInterval: pages.length === 0 ? 10_000 : false,
     retry: false,
@@ -141,16 +141,16 @@ function TripEventFeed({ kind, feedSelector }: { kind?: 'Transaction' | 'Replica
     </div>
     {invalid && <p className="panel empty-state" role="alert">The start date must precede the end date.</p>}
     {!invalid && query.isPending && <p className="panel empty-state" role="status">Loading events…</p>}
-    {query.isError && <p className="panel empty-state" role="alert">{servingSource ? `Events from Node ${servingSource} are unavailable. Choose another event source or retry.` : 'No event feed could be loaded. Choose a node or retry.'} <button className="text-action" onClick={() => void query.refetch()}>Try again</button></p>}
-    {query.data?.fallback && <p className="empty-state" role="status">Default feed unavailable. Showing events from Node {query.data.servingNode}.</p>}
+    {query.isError && <p className="panel empty-state" role="alert">{source ? `Events from Node ${source} are unavailable. Choose another event source or retry.` : 'The event feed could not be loaded. Choose a node or retry.'} <button className="text-action" onClick={() => void query.refetch()}>Try again</button></p>}
+    {query.data?.fallback && <p className="empty-state" role="status">Default feed unavailable. Showing events from {query.data.sources.map((node) => `Node ${node}`).join(' and ')}.</p>}
     {query.data && <ActivityList events={query.data.events} />}
     {(query.data || pages.length > 0) && <div className="pagination">
       <span>Page {pages.length + 1}</span>
       <div>
         <Button variant="outline" disabled={pages.length === 0} onClick={() => setPages(pages.slice(0, -1))}>Previous</Button>
-        <Button variant="outline" disabled={!query.data?.nextCursor} onClick={() => {
+        <Button variant="outline" disabled={!query.data?.nextPage} onClick={() => {
           const data = query.data
-          if (data?.nextCursor) setPages([...pages, { before: data.nextCursor, source: data.servingNode }])
+          if (data?.nextPage) setPages([...pages, data.nextPage])
         }}>Next</Button>
       </div>
     </div>}
