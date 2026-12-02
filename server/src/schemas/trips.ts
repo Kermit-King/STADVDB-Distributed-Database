@@ -29,6 +29,18 @@ export const ReadTripQuerySchema = Type.Object({
 
 export type ReadTripQuery = Static<typeof ReadTripQuerySchema>;
 
+export const CreateTripBodySchema = Type.Object({
+  trip_id: Type.Optional(Type.Integer({ minimum: 1 })),
+  pickup_date: Type.String({ pattern: '^\\d{4}-\\d{2}-\\d{2}$' }),
+  pickup_borough: Type.String({ minLength: 1, maxLength: 50 }),
+  payment_method: Type.String({ minLength: 1, maxLength: 30 }),
+  total_amount: Type.Number({ exclusiveMinimum: 0, maximum: 999.99 }),
+  trip_distance: Type.Number({ exclusiveMinimum: 0, maximum: 199.99 }),
+  isolationLevel: Type.Optional(IsolationLevelSchema),
+});
+
+export type CreateTripBody = Static<typeof CreateTripBodySchema>;
+
 export const UpdateTripBodySchema = Type.Object({
   pickup_borough: Type.Optional(Type.String({ minLength: 1, maxLength: 50 })),
   payment_method: Type.Optional(Type.String({ minLength: 1, maxLength: 30 })),
@@ -43,6 +55,8 @@ export const TxMetadataSchema = Type.Object({
   txId: Type.String(),
   coordinatorNode: Type.Integer(),
   targetNodes: Type.Array(Type.Integer()),
+  replicatedNodes: Type.Optional(Type.Array(Type.Integer())),
+  pendingRecoveryNodes: Type.Optional(Type.Array(Type.Integer())),
   isolationLevel: IsolationLevelSchema,
   attempts: Type.Integer(),
   durationMs: Type.Number(),
