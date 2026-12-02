@@ -1,5 +1,6 @@
 import type { FastifyPluginAsyncTypebox } from '@fastify/type-provider-typebox';
 import {
+  CreateTripBodySchema,
   DeleteTripResponseSchema,
   ErrorResponseSchema,
   ReadTripQuerySchema,
@@ -15,8 +16,51 @@ import {
   globalUpdate,
   NotFoundError,
 } from '../services/concurrency.js';
+import {
+  replicateInsert,
+  ReplicationUnavailableError,
+} from '../services/replication.js';
 
 export const tripsRoutes: FastifyPluginAsyncTypebox = async (app) => {
+  app.post(
+    '/',
+    {
+      schema: {
+        body: CreateTripBodySchema,
+        response: {
+          201: WriteTripResponseSchema,
+          400: ErrorResponseSchema,
+          409: ErrorResponseSchema,
+          503: ErrorResponseSchema,
+          500: ErrorResponseSchema,
+        },
+      },
+    },
+    async (request, reply) => {
+      const { isolationLevel, ...tripInput } = request.body;
+      try {
+        const result = await replicateInsert({
+          trip: tripInput,
+          logger: request.log,
+          ...(isolationLevel !== undefined ? { isolationLevel } : {}),
+        });
+        return reply.code(201).send(result);
+      } catch (err) {
+        if (err instanceof ReplicationUnavailableError) {
+          return reply.code(503).send({ error: 'SERVICE_UNAVAILABLE', message: err.message });
+        }
+        if (err instanceof ConcurrencyConflictError) {
+          return reply.code(409).send({ error: 'CONCURRENCY_CONFLICT', message: err.message });
+        }
+        request.log.error(err, 'Failed to create trip');
+        return reply.code(500).send({
+          error: 'INTERNAL_ERROR',
+          message: err instanceof Error ? err.message : 'Unknown error',
+        });
+      }
+    },
+  );
+
   app.get(
     '/:tripId',
     {
@@ -67,6 +111,7 @@ export const tripsRoutes: FastifyPluginAsyncTypebox = async (app) => {
           400: ErrorResponseSchema,
           404: ErrorResponseSchema,
           409: ErrorResponseSchema,
+          503: ErrorResponseSchema,
           500: ErrorResponseSchema,
         },
       },
@@ -95,6 +140,9 @@ export const tripsRoutes: FastifyPluginAsyncTypebox = async (app) => {
         if (err instanceof ConcurrencyConflictError) {
           return reply.code(409).send({ error: 'CONCURRENCY_CONFLICT', message: err.message });
         }
+        if (err instanceof ReplicationUnavailableError) {
+          return reply.code(503).send({ error: 'SERVICE_UNAVAILABLE', message: err.message });
+        }
         request.log.error(err, 'Failed to update trip');
         return reply.code(500).send({
           error: 'INTERNAL_ERROR',
@@ -114,6 +162,7 @@ export const tripsRoutes: FastifyPluginAsyncTypebox = async (app) => {
           200: DeleteTripResponseSchema,
           404: ErrorResponseSchema,
           409: ErrorResponseSchema,
+          503: ErrorResponseSchema,
           500: ErrorResponseSchema,
         },
       },
@@ -134,6 +183,9 @@ export const tripsRoutes: FastifyPluginAsyncTypebox = async (app) => {
         }
         if (err instanceof ConcurrencyConflictError) {
           return reply.code(409).send({ error: 'CONCURRENCY_CONFLICT', message: err.message });
+        }
+        if (err instanceof ReplicationUnavailableError) {
+          return reply.code(503).send({ error: 'SERVICE_UNAVAILABLE', message: err.message });
         }
         request.log.error(err, 'Failed to delete trip');
         return reply.code(500).send({
