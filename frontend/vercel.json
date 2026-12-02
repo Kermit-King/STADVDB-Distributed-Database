@@ -1,9 +1,11 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "rewrites": [
+    { "source": "/health", "destination": "http://ccscloud2.dlsu.edu.ph:10214/health" },
     { "source": "/api/node1/:path*", "destination": "http://ccscloud2.dlsu.edu.ph:10214/:path*" },
     { "source": "/api/node2/:path*", "destination": "http://ccscloud2.dlsu.edu.ph:10215/:path*" },
     { "source": "/api/node3/:path*", "destination": "http://ccscloud2.dlsu.edu.ph:10216/:path*" },
+    { "source": "/api/:path*", "destination": "http://ccscloud2.dlsu.edu.ph:10214/api/:path*" },
     { "source": "/(.*)", "destination": "/index.html" }
   ]
 }
