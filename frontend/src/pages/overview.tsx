@@ -1,0 +1,135 @@
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { useState } from 'react'
+import { CalendarDays, ChevronDown, Pause, Play, RefreshCw } from 'lucide-react'
+import { useSearchParams } from 'react-router'
+import { Area, AreaChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { ActivityList, NodeAvailability, PageHeading, Status } from '@/components/dashboard-ui'
+import { NodeTopology } from '@/components/node-topology'
+import { useCluster } from '@/data/cluster-query'
+import { countFormat, parseNodeId, periods, taxiService } from '@/data/mock-service'
+
+type TrendPoint = { transactions: number; replications: number; successRate: number | null }
+type TrendKey = keyof TrendPoint
+
+function MetricTrend({ series, valueKey, label }: { series: TrendPoint[]; valueKey: TrendKey; label: string }) {
+  return (
+    <div className="metric-graph" role="img" aria-label={`Daily ${label.toLowerCase()} in the selected period`}>
+      <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+        <LineChart data={series} margin={{ top: 2, right: 2, bottom: 2, left: 2 }} accessibilityLayer={false}>
+          <YAxis hide domain={valueKey === 'successRate' ? [0, 100] : [0, 'dataMax']} />
+          <Line dataKey={valueKey} type="linear" dot={false} stroke="#2168f3" strokeWidth={1.3} isAnimationActive={false} />
+        </LineChart>
+      </ResponsiveContainer>
+    </div>
+  )
+}
+
+export default function OverviewPage() {
+  const [params, setParams] = useSearchParams()
+  const [playing, setPlaying] = useState(true)
+  const selected = parseNodeId(params.get('node'))
+  const period = periods.find(({ id }) => id === params.get('period')) ?? periods[0]
+  const cluster = useCluster(playing ? 4_000 : false)
+  const overview = useQuery({
+    queryKey: ['node-overview', selected, period.id],
+    queryFn: () => taxiService.getNodeOverview(selected, period.start, period.end),
+    placeholderData: keepPreviousData,
+  })
+  const node = cluster.data?.nodes.find(({ id }) => id === selected)
+  const centralRecords = cluster.data?.nodes.find(({ id }) => id === 1)?.recordCount ?? 0
+  const healthierNodes = cluster.data?.nodes.filter(({ status }) => status === 'Online').length
+  const data = overview.data
+  const refreshedAt = cluster.data ? new Date(cluster.data.refreshedAt) : null
+  const chartTicks = data?.series.filter(({ day }) => day === period.start || day === period.end || day % 3 === 0).map(({ day }) => day)
+
+  function changeFilter(key: 'node' | 'period', value: string) {
+    const next = new URLSearchParams(params)
+    next.set(key, value)
+    setParams(next)
+  }
+
+  const recordShare = node && centralRecords > 0 ? node.recordCount / centralRecords : 0
+  const trends = data?.series.map(({ transactions, failures, replications }) => ({
+    transactions,
+    replications,
+    successRate: transactions ? (1 - failures / transactions) * 100 : null,
+  })) ?? []
+  const metrics = data ? [
+    { label: 'Transactions', value: countFormat.format(data.transactions), trend: 'transactions' },
+    { label: 'Replications', value: countFormat.format(data.replications), trend: 'replications' },
+    { label: 'Success rate', value: data.transactions ? `${((1 - data.failures / data.transactions) * 100).toLocaleString('en-US', { maximumFractionDigits: 1 })}%` : '—', trend: 'successRate' },
+  ] as const : []
+
+  return (
+    <div className="overview">
+      <PageHeading title="Overview" description="Distributed NYC taxi trip database" showDemoLabel={false}
+        titleBadge={healthierNodes !== undefined && (healthierNodes === 3
+          ? <Status>System online</Status>
+          : <Status tone="warning">{healthierNodes} of 3 nodes online</Status>)}
+      >
+        {refreshedAt && <time className="refresh-time" dateTime={refreshedAt.toISOString()}>Updated {refreshedAt.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</time>}
+        <button type="button" className="playback-button" onClick={() => setPlaying((wasPlaying) => !wasPlaying)}>
+          {playing ? <><Pause size={14} aria-hidden="true" /> Pause demo</> : <><Play size={14} aria-hidden="true" /> Resume demo</>}
+        </button>
+        <button type="button" className="icon-button" title="Refresh node status" aria-label="Refresh node status" disabled={cluster.isFetching} onClick={() => void cluster.refetch()}>
+          <RefreshCw size={17} className={cluster.isFetching ? 'refreshing' : undefined} aria-hidden="true" />
+        </button>
+      </PageHeading>
+      {cluster.isError && <p className="panel empty-state" role="alert">Unable to refresh node status. Use the refresh button to try again.</p>}
+      {cluster.data ? (
+        <NodeTopology nodes={cluster.data.nodes} links={cluster.data.links} animate={playing} selected={selected} onSelect={(id) => changeFilter('node', String(id))} />
+      ) : cluster.isPending && <p className="panel empty-state" role="status">Loading nodes…</p>}
+
+      {node && <section className="overview-details" aria-labelledby="node-details-title">
+        <div className="details-heading">
+          <div className="node-heading">
+            <h2 id="node-details-title">Node {node.id}</h2>
+            <span className="node-heading-status" role="group" aria-label="Current node state"><NodeAvailability status={node.status} /></span>
+          </div>
+          <label className="period-control">
+            <CalendarDays size={17} aria-hidden="true" />
+            <select aria-label="Transaction period" value={period.id} onChange={(event) => changeFilter('period', event.target.value)}>
+              {periods.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
+            </select>
+            <ChevronDown size={15} aria-hidden="true" />
+          </label>
+        </div>
+        {overview.isPending && <p className="panel empty-state" role="status">Loading node activity…</p>}
+        {overview.isError && <p className="panel empty-state" role="alert">Unable to load node activity. <button className="text-action" onClick={() => void overview.refetch()}>Try again</button></p>}
+        {overview.isPlaceholderData && <span className="sr-only" role="status">Loading node activity…</span>}
+        {data && <div className={overview.isPlaceholderData ? 'overview-metrics-loading' : undefined}>
+          <dl className="metrics">
+            <div className="panel metric">
+              <div><dt>Total records</dt><dd>{countFormat.format(node.recordCount)}</dd></div>
+              {centralRecords > 0 && <svg className="metric-graph" viewBox="0 0 72 22" role="img" aria-label={`Record count is ${Math.round(recordShare * 100)}% of Node 1's count`}>
+                <rect x="1" y="9" width="70" height="4" rx="2" fill="#e1e9f5" />
+                <rect x="1" y="9" width={70 * Math.min(recordShare, 1)} height="4" rx="2" fill="#2168f3" />
+              </svg>}
+            </div>
+            {metrics.map(({ label, value, trend }) => (
+              <div key={label} className="panel metric">
+                <div><dt>{label}</dt><dd>{value}</dd></div>
+                <MetricTrend label={label} series={trends} valueKey={trend} />
+              </div>
+            ))}
+          </dl>
+          <section className="panel chart-panel" aria-labelledby="chart-title">
+            <h3 id="chart-title">Transactions over time</h3>
+            <div className="chart">
+              <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+                <AreaChart data={data.series} margin={{ top: 12, right: 18, bottom: 0, left: 0 }} accessibilityLayer>
+                  <CartesianGrid vertical={false} stroke="#e9edf3" />
+                  <XAxis dataKey="day" ticks={chartTicks} interval="preserveStartEnd" tickFormatter={(day) => `Jun ${day}`} tickLine={false} axisLine={false} tickMargin={10} minTickGap={17} />
+                  <YAxis width={32} allowDecimals={false} tickLine={false} axisLine={false} />
+                  <Tooltip labelFormatter={(day) => `June ${day}`} />
+                  <Area name="Transactions" type="monotone" dataKey="transactions" stroke="#2168f3" strokeWidth={2.4} fill="#2168f3" fillOpacity={0.09} isAnimationActive={false} />
+                </AreaChart>
+              </ResponsiveContainer>
+            </div>
+          </section>
+          <ActivityList events={data.activity.slice(0, 5)} showLink />
+        </div>}
+      </section>}
+    </div>
+  )
+}
