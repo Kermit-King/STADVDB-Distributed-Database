@@ -79,18 +79,19 @@ export default function OverviewPage() {
     replications,
     successRate: transactions ? (1 - failures / transactions) * 100 : null,
   })) ?? []
-  const metrics = data ? [
-    { label: 'Transactions', value: countFormat.format(data.transactions), trend: 'transactions' },
-    { label: 'Replications', value: countFormat.format(data.replications), trend: 'replications' },
-    { label: 'Success rate', value: data.transactions ? `${((1 - data.failures / data.transactions) * 100).toLocaleString('en-US', { maximumFractionDigits: 1 })}%` : '—', trend: 'successRate' },
-  ] as const : []
+  const metrics = [
+    { label: 'Transactions', value: data ? countFormat.format(data.transactions) : '—', trend: 'transactions' },
+    { label: 'Replications', value: data ? countFormat.format(data.replications) : '—', trend: 'replications' },
+    { label: 'Success rate', value: data?.transactions ? `${((1 - data.failures / data.transactions) * 100).toLocaleString('en-US', { maximumFractionDigits: 1 })}%` : '—', trend: 'successRate' },
+  ] as const
 
   return (
     <div className="overview">
       <PageHeading title="Overview" description="Distributed NYC taxi trip database" showDemoLabel={false}>
-        {healthierNodes !== undefined && (healthierNodes === 3
+        {cluster.isError && <Status tone="warning">Health check unavailable</Status>}
+        {!cluster.isError && healthierNodes !== undefined && (healthierNodes === 3
           ? <Status>System online</Status>
-          : <Status tone="warning">{healthierNodes} of 3 nodes online</Status>)}
+          : <Status tone={healthierNodes === 0 ? "error" : "warning"}>{healthierNodes === 0 ? "All nodes offline" : `${healthierNodes} of 3 nodes online`}</Status>)}
         {refreshedAt && <time className="refresh-time" dateTime={refreshedAt.toISOString()}>Updated {refreshedAt.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</time>}
         {demoMode && <button type="button" className="playback-button" onClick={() => setPlaying((wasPlaying) => !wasPlaying)}>
           {playing ? <><Pause size={14} aria-hidden="true" /> Pause demo</> : <><Play size={14} aria-hidden="true" /> Resume demo</>}
@@ -120,9 +121,11 @@ export default function OverviewPage() {
           </label>
         </div>
         {overview.isPending && <p className="panel empty-state" role="status">Loading node activity…</p>}
-        {overview.isError && <p className="panel empty-state" role="alert">Unable to load node activity. <button className="text-action" onClick={() => void overview.refetch()}>Try again</button></p>}
+        {overview.isError && <p className="panel empty-state" role="alert">{node.status === 'Offline'
+          ? `Node ${node.id} is offline. Its activity is currently unavailable.`
+          : 'Activity could not be loaded from the serving API.'}{' '}<button className="text-action" onClick={() => void overview.refetch()}>Try again</button></p>}
         {overview.isPlaceholderData && <span className="sr-only" role="status">Loading node activity…</span>}
-        {data && <div className={overview.isPlaceholderData ? 'overview-metrics-loading' : undefined}>
+        <div className={overview.isPlaceholderData ? 'overview-metrics-loading' : undefined}>
           <dl className="metrics">
             <div className="panel metric">
               <div><dt>Total records</dt><dd>{node.recordCount === null ? '—' : countFormat.format(node.recordCount)}</dd></div>
@@ -134,11 +137,11 @@ export default function OverviewPage() {
             {metrics.map(({ label, value, trend }) => (
               <div key={label} className="panel metric">
                 <div><dt>{label}</dt><dd>{value}</dd></div>
-                <MetricTrend label={label} series={trends} valueKey={trend} />
+                {data && <MetricTrend label={label} series={trends} valueKey={trend} />}
               </div>
             ))}
           </dl>
-          <section className="panel chart-panel" aria-labelledby="chart-title">
+          {data && <><section className="panel chart-panel" aria-labelledby="chart-title">
             <h3 id="chart-title">Transactions over time</h3>
             <div className="chart">
               <ResponsiveContainer width="100%" height="100%" minWidth={0}>
@@ -152,8 +155,8 @@ export default function OverviewPage() {
               </ResponsiveContainer>
             </div>
           </section>
-          <ActivityList events={data.activity.slice(0, 5)} showLink />
-        </div>}
+          <ActivityList events={data.activity.slice(0, 5)} showLink /></>}
+        </div>
       </section>}
     </div>
   )

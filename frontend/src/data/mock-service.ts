@@ -37,6 +37,11 @@ export const scenarios = [
   { id: 'healthy', label: 'All nodes online', description: 'Central and both partitions are available.', status: {} },
   { id: 'partition-offline', label: 'Partition A offline', description: 'Node 2 is unreachable. The other nodes stay online.', status: { 2: 'Offline' } },
   { id: 'central-offline', label: 'Central offline', description: 'Node 1 is unreachable. Both partitions remain online.', status: { 1: 'Offline' } },
+  { id: 'partition-b-offline', label: 'Partition B offline', description: 'Only Node 3 is unreachable.', status: { 3: 'Offline' } },
+  { id: 'central-a-offline', label: 'Only Partition B online', description: 'Nodes 1 and 2 are unreachable.', status: { 1: 'Offline', 2: 'Offline' } },
+  { id: 'central-b-offline', label: 'Only Partition A online', description: 'Nodes 1 and 3 are unreachable.', status: { 1: 'Offline', 3: 'Offline' } },
+  { id: 'partitions-offline', label: 'Only Central online', description: 'Nodes 2 and 3 are unreachable.', status: { 2: 'Offline', 3: 'Offline' } },
+  { id: 'all-offline', label: 'All nodes offline', description: 'None of the databases can be reached.', status: { 1: 'Offline', 2: 'Offline', 3: 'Offline' } },
   { id: 'partition-recovering', label: 'Partition A recovering', description: 'Node 2 is online again and marked as recovering.', status: { 2: 'Recovering' } },
 ] satisfies { id: string; label: string; description: string; status: Partial<Record<NodeId, NodeStatus>> }[]
 

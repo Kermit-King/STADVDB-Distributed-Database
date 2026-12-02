@@ -1,5 +1,5 @@
 import { nodes } from './mock-service'
-import type { Activity, NodeId, NodeStatus, Trip, TripInput } from './mock-service'
+import type { Activity, NodeId, NodeStatus, ReplicationLink, Trip, TripInput } from './mock-service'
 
 export const isolationLevels = ['READ UNCOMMITTED', 'READ COMMITTED', 'REPEATABLE READ', 'SERIALIZABLE'] as const
 export type IsolationLevel = typeof isolationLevels[number]
@@ -108,7 +108,12 @@ export const taxiApi = {
     const health = await getHealth(signal)
     return {
       nodes: nodes.map((node): typeof node & { status: NodeStatus } => ({ ...node, status: health.nodes[node.id].ok ? 'Online' : 'Offline' })),
-      links: [],
+      links: ([2, 3] as const).map((partition): ReplicationLink => ({
+        partition,
+        source: health.nodes[1].ok ? 1 : partition,
+        destination: health.nodes[1].ok ? partition : 1,
+        state: health.nodes[1].ok && health.nodes[partition].ok ? 'Idle' : 'Blocked',
+      })),
       scenario: 'live',
       refreshedAt: new Date().toISOString(),
     }

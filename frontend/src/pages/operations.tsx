@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { NodeTopology } from '@/components/node-topology'
 import { BackendCases } from './backend-cases'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useSearchParams } from 'react-router'
@@ -49,7 +50,7 @@ function RecoveryLogs({ canReplay = false }: { canReplay?: boolean }) {
         </label>
       </div>
       {query.isPending && <p className="empty-state" role="status">Loading recovery logs…</p>}
-      {query.isError && <p className="empty-state" role="alert">{query.error.message} <button className="text-action" onClick={() => void query.refetch()}>Try again</button></p>}
+      {query.isError && <p className="empty-state" role="alert">{query.error.message} Try selecting another source node. <button className="text-action" onClick={() => void query.refetch()}>Try again</button></p>}
       {replay.isError && <p className="empty-state" role="alert">{replay.error.message}</p>}
       {replay.isSuccess && <p className="empty-state" role="status">Replayed {replay.data.syncedCount} entries.{replay.data.hasMore && ' More entries are pending.'}</p>}
       {query.data && (query.data.logs.length === 0 ? <p className="empty-state">No recovery logs on this page.</p> : (
@@ -134,7 +135,7 @@ function TripEventFeed({ kind }: { kind?: 'Transaction' | 'Replication' }) {
     </div>
     {invalid && <p className="panel empty-state" role="alert">The start date must precede the end date.</p>}
     {!invalid && query.isPending && <p className="panel empty-state" role="status">Loading events…</p>}
-    {query.isError && <p className="panel empty-state" role="alert">{query.error.message} <button className="text-action" onClick={() => void query.refetch()}>Try again</button></p>}
+    {query.isError && <p className="panel empty-state" role="alert">The serving API could not load this event feed. <button className="text-action" onClick={() => void query.refetch()}>Try again</button></p>}
     {query.data && <ActivityList events={query.data.events} />}
     {(query.data || cursors.length > 1) && <div className="pagination">
       <span>Page {cursors.length}</span>
@@ -209,7 +210,8 @@ export function RecoveryPage() {
 }
 
 export function TestLabPage() {
-  const cluster = useCluster()
+  const cluster = useCluster(false)
+  const [previewNode, setPreviewNode] = useState<NodeId>(1)
   const client = useQueryClient()
   const [feedback, setFeedback] = useState('')
   const mutation = useMutation({
@@ -233,6 +235,15 @@ export function TestLabPage() {
           <div className="section-heading"><h2 id="scenario-title">Availability previews</h2></div>
           {cluster.isPending && <p className="empty-state" role="status">Loading current preview…</p>}
           {cluster.isError && <p className="empty-state" role="alert">Unable to load the current preview.</p>}
+          {cluster.data && <div className="availability-preview">
+            <NodeTopology
+              nodes={cluster.data.nodes.map((node) => ({ ...node, recordCount: node.status === 'Offline' ? null : node.recordCount }))}
+              links={cluster.data.links}
+              selected={previewNode}
+              onSelect={setPreviewNode}
+              animate={false}
+            />
+          </div>}
           <ul className="event-list">
             {scenarios.map((scenario) => <li key={scenario.id}>
               <div><strong>{scenario.label}</strong><small>{scenario.description}</small></div>
@@ -265,6 +276,9 @@ export function SettingsPage() {
         <dl className="event-list settings-list">
           <div><dt>Application instance</dt><dd>{demoMode ? `Node ${connectedNode} · Central` : health.data ? `Node ${health.data.nodeId}` : '—'}</dd></div>
           <div><dt>Data source</dt><dd>{demoMode ? 'Local demo fixtures' : 'Fastify API'}</dd></div>
+          {!demoMode && health.data && <div><dt>Serving node database</dt><dd>
+            <NodeAvailability status={health.data.nodes[health.data.nodeId].ok ? 'Online' : 'Offline'} />
+          </dd></div>}
           {!demoMode && <div><dt>Default isolation level</dt><dd>{health.data?.isolationLevel ?? '—'}</dd></div>}
         </dl>
         {!demoMode && health.isPending && <p className="empty-state" role="status">Loading connection details…</p>}
