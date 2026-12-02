@@ -3,7 +3,8 @@ import { Database } from 'lucide-react'
 import { countFormat } from '@/data/mock-service'
 import type { NodeId, ReplicationLink, taxiService } from '@/data/mock-service'
 
-type ClusterNode = Awaited<ReturnType<typeof taxiService.getCluster>>['nodes'][number]
+type DemoNode = Awaited<ReturnType<typeof taxiService.getCluster>>['nodes'][number]
+type ClusterNode = Omit<DemoNode, 'recordCount'> & { recordCount: number | null }
 
 function describeLink(link: ReplicationLink) {
   return link.state === 'Idle'
@@ -90,7 +91,7 @@ export function NodeTopology({ nodes, links, selected, onSelect, animate }: {
           <span className="node-icon"><Database size={23} strokeWidth={1.65} aria-hidden="true" /></span>
           <span className="node-information">
             <span className="node-name">Node {node.id}</span>
-            <span className="node-count">{countFormat.format(node.recordCount)} records</span>
+            <span className="node-count">{node.recordCount === null ? 'Count unavailable' : `${countFormat.format(node.recordCount)} records`}</span>
             <span className="node-coverage" title="Configured pickup coverage">{node.coverage}</span>
           </span>
           <span className="node-availability-dot" data-status={node.status} title={node.status}><span className="sr-only">{node.status}</span></span>

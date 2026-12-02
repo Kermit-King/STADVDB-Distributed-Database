@@ -1,8 +1,17 @@
 import { nodes } from './mock-service'
-import type { Activity, NodeId, NodeStatus, Trip, TripInput } from './mock-service'
+import type { NodeId, NodeStatus, Trip, TripInput } from './mock-service'
 
 export const demoMode = import.meta.env.VITE_DATA_MODE === 'demo'
 const base = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '')
+
+class ApiError extends Error {
+  readonly status: number
+
+  constructor(message: string, status: number) {
+    super(message)
+    this.status = status
+  }
+}
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
   const response = await fetch(`${base}${path}`, options)
@@ -11,7 +20,7 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
     if (response.status === 500 && /^global(Read|Update|Delete) not implemented yet\b/.test(error?.message ?? '')) {
       throw new Error('This trip operation is still being implemented on the server.')
     }
-    throw new Error(response.status < 500 && error?.message ? error.message : `API request failed (${response.status}).`)
+    throw new ApiError(error?.message && (response.status < 500 || response.status === 503) ? error.message : `API request failed (${response.status}).`, response.status)
   }
   return response.json()
 }
@@ -27,36 +36,13 @@ type RecoveryLogApiRow = {
   timestamp: string | null
 }
 
-function parseNodeId(targetNode: string): NodeId {
-  if (targetNode.includes('2')) return 2
-  if (targetNode.includes('3')) return 3
-  return 1
-}
+type ClusterHealth = { nodeId: NodeId; isolationLevel: string; nodes: Record<NodeId, { ok: boolean }> }
+type TripPage = { trips: Trip[]; hasMore: boolean }
+type TripFilters = { tripId?: number; borough: string; paymentMethod: string; pickupDate: string; limit: number; offset: number }
+type RecoveryLogPage = { sourceNode: NodeId; logs: RecoveryLogApiRow[]; hasMore: boolean }
 
-function toActivity(row: RecoveryLogApiRow): Activity {
-  const date = row.timestamp ? new Date(row.timestamp) : new Date()
-  const valid = !Number.isNaN(date.getTime())
-  const day = valid ? date.getDate() : 1
-  const time = valid
-    ? `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
-    : '--:--'
-  const statusUpper = (row.status ?? '').toUpperCase()
-  const outcome: Activity['outcome'] =
-    statusUpper.includes('SYNC') || statusUpper.includes('COMPLET') || statusUpper.includes('RESTOR')
-      ? 'Restored'
-      : statusUpper.includes('ROLL') || statusUpper.includes('FAIL')
-        ? 'Rolled back'
-        : 'Committed'
-
-  return {
-    id: `LOG-${row.logId}`,
-    day,
-    time,
-    title: `${row.operation} (${row.transactionId.slice(0, 8)})`,
-    kind: 'Recovery',
-    source: parseNodeId(row.targetNode),
-    outcome,
-  }
+function getHealth(signal?: AbortSignal) {
+  return request<ClusterHealth>('/health', { signal })
 }
 
 export function toDisplayTrip(trip: ApiTrip): Trip {
@@ -64,8 +50,12 @@ export function toDisplayTrip(trip: ApiTrip): Trip {
 }
 
 export const taxiApi = {
+  getHealth,
+  async getNodeSummary(signal?: AbortSignal) {
+    return request<{ nodes: { nodeId: NodeId; recordCount: number | null }[] }>('/api/nodes/summary', { signal })
+  },
   async getCluster(signal?: AbortSignal) {
-    const health = await request<{ nodes: Record<NodeId, { ok: boolean }> }>('/health', { signal })
+    const health = await getHealth(signal)
     return {
       nodes: nodes.map((node): typeof node & { status: NodeStatus } => ({ ...node, status: health.nodes[node.id].ok ? 'Online' : 'Offline' })),
       links: [],
@@ -73,9 +63,23 @@ export const taxiApi = {
       refreshedAt: new Date().toISOString(),
     }
   },
-  async findTrip(id: number, signal?: AbortSignal): Promise<Trip[]> {
-    const { trip } = await request<TripResult>(`/api/trips/${id}`, { signal })
-    return [toDisplayTrip(trip)]
+  async listTrips(filters: TripFilters, signal?: AbortSignal): Promise<TripPage> {
+    if (filters.tripId !== undefined && !filters.borough && !filters.paymentMethod && !filters.pickupDate) {
+      if (filters.offset > 0) return { trips: [], hasMore: false }
+      try {
+        const { trip } = await request<TripResult>(`/api/trips/${filters.tripId}`, { signal })
+        return { trips: [toDisplayTrip(trip)], hasMore: false }
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 404) return { trips: [], hasMore: false }
+        throw error
+      }
+    }
+    const query = new URLSearchParams()
+    for (const [key, value] of Object.entries(filters)) {
+      if (value !== undefined && value !== '') query.set(key, String(value))
+    }
+    const page = await request<{ trips: ApiTrip[]; hasMore: boolean }>(`/api/trips?${query}`, { signal })
+    return { trips: page.trips.map(toDisplayTrip), hasMore: page.hasMore }
   },
   saveTrip(input: TripInput, id?: number) {
     const { pickup_date, ...fields } = input
@@ -89,9 +93,16 @@ export const taxiApi = {
   deleteTrip(id: number) {
     return request<{ meta: TripResult['meta']; trip?: never }>(`/api/trips/${id}`, { method: 'DELETE' })
   },
-  async getRecoveryLogs(sourceNode?: NodeId, signal?: AbortSignal): Promise<Activity[]> {
-    const query = sourceNode ? `?sourceNode=${sourceNode}` : ''
-    const data = await request<{ logs: RecoveryLogApiRow[] }>(`/api/recovery/logs${query}`, { signal })
-    return data.logs.map(toActivity)
+  getRecoveryLogs(sourceNode: NodeId | undefined, limit: number, offset: number, signal?: AbortSignal) {
+    const query = new URLSearchParams({ limit: String(limit), offset: String(offset) })
+    if (sourceNode) query.set('sourceNode', String(sourceNode))
+    return request<RecoveryLogPage>(`/api/recovery/logs?${query}`, { signal })
+  },
+  replayRecovery(sourceNode: NodeId, targetNode: NodeId) {
+    return request<{ syncedCount: number; hasMore: boolean }>('/api/recovery/sync', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sourceNode, targetNode }),
+    })
   },
 }

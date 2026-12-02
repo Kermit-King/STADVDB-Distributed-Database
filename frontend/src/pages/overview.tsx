@@ -8,7 +8,7 @@ import { NodeTopology } from '@/components/node-topology'
 import { useCluster } from '@/data/cluster-query'
 import { countFormat, parseNodeId, periods, taxiService } from '@/data/mock-service'
 
-import { demoMode } from '@/data/taxi-api'
+import { demoMode, taxiApi } from '@/data/taxi-api'
 
 type TrendPoint = { transactions: number; replications: number; successRate: number | null }
 type TrendKey = keyof TrendPoint
@@ -37,8 +37,18 @@ export default function OverviewPage() {
     queryFn: () => taxiService.getNodeOverview(selected, period.start, period.end),
     placeholderData: keepPreviousData,
   })
-  const node = cluster.data?.nodes.find(({ id }) => id === selected)
-  const centralRecords = cluster.data?.nodes.find(({ id }) => id === 1)?.recordCount ?? 0
+  const summary = useQuery({
+    queryKey: ['node-summary'],
+    queryFn: ({ signal }) => taxiApi.getNodeSummary(signal),
+    enabled: !demoMode,
+    refetchInterval: 15_000,
+  })
+  const nodes = cluster.data?.nodes.map((node) => ({
+    ...node,
+    recordCount: demoMode ? node.recordCount : summary.data?.nodes.find(({ nodeId }) => nodeId === node.id)?.recordCount ?? null,
+  }))
+  const node = nodes?.find(({ id }) => id === selected)
+  const centralRecords = nodes?.find(({ id }) => id === 1)?.recordCount ?? 0
   const healthierNodes = cluster.data?.nodes.filter(({ status }) => status === 'Online').length
   const data = overview.data
   const refreshedAt = cluster.data ? new Date(cluster.data.refreshedAt) : null
@@ -50,7 +60,7 @@ export default function OverviewPage() {
     setParams(next)
   }
 
-  const recordShare = node && centralRecords > 0 ? node.recordCount / centralRecords : 0
+  const recordShare = node?.recordCount != null && centralRecords > 0 ? node.recordCount / centralRecords : 0
   const trends = data?.series.map(({ transactions, failures, replications }) => ({
     transactions,
     replications,
@@ -73,16 +83,16 @@ export default function OverviewPage() {
         {demoMode && <button type="button" className="playback-button" onClick={() => setPlaying((wasPlaying) => !wasPlaying)}>
           {playing ? <><Pause size={14} aria-hidden="true" /> Pause demo</> : <><Play size={14} aria-hidden="true" /> Resume demo</>}
         </button>}
-        <button type="button" className="icon-button" title="Refresh node status" aria-label="Refresh node status" disabled={cluster.isFetching} onClick={() => void cluster.refetch()}>
+        <button type="button" className="icon-button" title="Refresh node status" aria-label="Refresh node status" disabled={cluster.isFetching || summary.isFetching} onClick={() => { void cluster.refetch(); if (!demoMode) void summary.refetch() }}>
           <RefreshCw size={17} className={cluster.isFetching ? 'refreshing' : undefined} aria-hidden="true" />
         </button>
       </PageHeading>
       {cluster.isError && <p className="panel empty-state" role="alert">Unable to refresh node status. Use the refresh button to try again.</p>}
-      {cluster.data ? (
-        <NodeTopology nodes={cluster.data.nodes} links={cluster.data.links} animate={playing} selected={selected} onSelect={(id) => changeFilter('node', String(id))} />
+      {cluster.data && nodes ? (
+        <NodeTopology nodes={nodes} links={cluster.data.links} animate={playing} selected={selected} onSelect={(id) => changeFilter('node', String(id))} />
       ) : cluster.isPending && <p className="panel empty-state" role="status">Loading nodes…</p>}
 
-      {!demoMode && <p className="demo-label">Seed record counts · Demo transaction metrics</p>}
+      {!demoMode && <p className="demo-label">Demo transaction metrics and recent activity</p>}
       {node && <section className="overview-details" aria-labelledby="node-details-title">
         <div className="details-heading">
           <div className="node-heading">
@@ -103,8 +113,8 @@ export default function OverviewPage() {
         {data && <div className={overview.isPlaceholderData ? 'overview-metrics-loading' : undefined}>
           <dl className="metrics">
             <div className="panel metric">
-              <div><dt>Total records</dt><dd>{countFormat.format(node.recordCount)}</dd></div>
-              {centralRecords > 0 && <svg className="metric-graph" viewBox="0 0 72 22" role="img" aria-label={`Record count is ${Math.round(recordShare * 100)}% of Node 1's count`}>
+              <div><dt>Total records</dt><dd>{node.recordCount === null ? '—' : countFormat.format(node.recordCount)}</dd></div>
+              {centralRecords > 0 && node.recordCount !== null && <svg className="metric-graph" viewBox="0 0 72 22" role="img" aria-label={`Record count is ${Math.round(recordShare * 100)}% of Node 1's count`}>
                 <rect x="1" y="9" width="70" height="4" rx="2" fill="#e1e9f5" />
                 <rect x="1" y="9" width={70 * Math.min(recordShare, 1)} height="4" rx="2" fill="#2168f3" />
               </svg>}

@@ -5,18 +5,96 @@ import { ActivityList, NodeAvailability, PageHeading } from '@/components/dashbo
 import { Button } from '@/components/ui/button'
 import { clusterQueryKey, useCluster } from '@/data/cluster-query'
 import { connectedNode, scenarios, taxiService } from '@/data/mock-service'
-import type { Activity } from '@/data/mock-service'
+import type { Activity, NodeId } from '@/data/mock-service'
 import { demoMode, taxiApi } from '@/data/taxi-api'
 
-const activityQueryKey = [demoMode ? 'activity-demo' : 'activity-live'] as const
+const activityQueryKey = ['activity-demo'] as const
+const recoveryPageSize = 25
+const nodeIds = [1, 2, 3] as const
+const pendingStatus = 'COMMITTED_LOCAL_PENDING_RECOVERY'
 
-function fetchActivity(signal?: AbortSignal) {
-  return demoMode ? taxiService.getActivity() : taxiApi.getRecoveryLogs(undefined, signal)
+function RecoveryLogs({ canReplay = false }: { canReplay?: boolean }) {
+  const [source, setSource] = useState<NodeId>()
+  const [page, setPage] = useState(0)
+  const client = useQueryClient()
+  const query = useQuery({
+    queryKey: ['recovery-logs', source, page],
+    queryFn: ({ signal }) => taxiApi.getRecoveryLogs(source, recoveryPageSize, page * recoveryPageSize, signal),
+    retry: false,
+  })
+  const replay = useMutation({
+    mutationFn: ({ source, target }: { source: NodeId; target: NodeId }) => taxiApi.replayRecovery(source, target),
+    onSettled: async () => {
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ['recovery-logs'] }),
+        client.invalidateQueries({ queryKey: ['node-summary'] }),
+        client.invalidateQueries({ queryKey: ['trips'] }),
+      ])
+    },
+  })
+  const servingSource = query.data?.sourceNode
+  return (
+    <section className="panel" aria-label="Recovery logs">
+      <div className="table-toolbar">
+        <label>Source node{' '}
+          <select value={source ?? ''} disabled={replay.isPending} onChange={(event) => {
+            setSource(nodeIds.find((id) => String(id) === event.target.value))
+            setPage(0)
+            replay.reset()
+          }}>
+            <option value="">Application node{!source && servingSource ? ` (Node ${servingSource})` : ''}</option>
+            {nodeIds.map((id) => <option key={id} value={id}>Node {id}</option>)}
+          </select>
+        </label>
+      </div>
+      {query.isPending && <p className="empty-state" role="status">Loading recovery logs…</p>}
+      {query.isError && <p className="empty-state" role="alert">{query.error.message} <button className="text-action" onClick={() => void query.refetch()}>Try again</button></p>}
+      {replay.isError && <p className="empty-state" role="alert">{replay.error.message}</p>}
+      {replay.isSuccess && <p className="empty-state" role="status">Replayed {replay.data.syncedCount} entries.{replay.data.hasMore && ' More entries are pending.'}</p>}
+      {query.data && (query.data.logs.length === 0 ? <p className="empty-state">No recovery logs on this page.</p> : (
+        <div className="table-scroll">
+          <table className="data-table" aria-label="Recovery entries">
+            <thead><tr><th>Recorded at</th><th>Transaction</th><th>Operation</th><th>Source</th><th>Target</th><th>Status</th>{canReplay && <th>Actions</th>}</tr></thead>
+            <tbody>{query.data.logs.map((entry) => {
+              const target = nodeIds.find((id) => entry.targetNode.toLowerCase() === `node${id}`)
+              const pending = entry.status === pendingStatus
+              return <tr key={entry.logId}>
+                <td>{entry.timestamp?.replace('T', ' ') ?? '—'}</td>
+                <td title={entry.transactionId}>{entry.transactionId.slice(0, 8)}</td>
+                <td>{entry.operation}</td>
+                <td>Node {query.data.sourceNode}</td>
+                <td>{target ? `Node ${target}` : entry.targetNode}</td>
+                <td>{pending ? 'Pending replay' : entry.status === 'SYNCED' ? 'Replayed' : entry.status ?? 'Unknown'}</td>
+                {canReplay && <td>{pending && target && servingSource && target !== servingSource &&
+                  <Button variant="outline" size="sm" disabled={replay.isPending} onClick={() => replay.mutate({ source: servingSource, target })}>Replay to Node {target}</Button>}</td>}
+              </tr>
+            })}</tbody>
+          </table>
+        </div>
+      ))}
+      {(query.isSuccess || page > 0) && <div className="pagination">
+        <span>Page {page + 1}</span>
+        <div>
+          <Button variant="outline" disabled={page === 0 || replay.isPending} onClick={() => setPage(page - 1)}>Previous</Button>
+          <Button variant="outline" disabled={!query.data?.hasMore || replay.isPending || page >= 40_000} onClick={() => setPage(page + 1)}>Next</Button>
+        </div>
+      </div>}
+    </section>
+  )
 }
 
 export function ActivityPage({ kind }: { kind?: Activity['kind'] }) {
+  if (demoMode) return <DemoActivityPage kind={kind} />
+  const title = kind === 'Transaction' ? 'Transactions' : kind === 'Replication' ? 'Replication' : 'Activity Logs'
+  return <div className="inner-page">
+    <PageHeading title={title} />
+    {kind ? <p className="panel empty-state">No live {title.toLowerCase()} feed is available.</p> : <RecoveryLogs />}
+  </div>
+}
+
+function DemoActivityPage({ kind }: { kind?: Activity['kind'] }) {
   const [params, setParams] = useSearchParams()
-  const query = useQuery({ queryKey: activityQueryKey, queryFn: ({ signal }) => fetchActivity(signal) })
+  const query = useQuery({ queryKey: activityQueryKey, queryFn: () => taxiService.getActivity() })
   const term = params.get('q') ?? ''
   const node = params.get('node') ?? ''
   const title = kind === 'Transaction' ? 'Transactions' : kind === 'Replication' ? 'Replication' : 'Activity Logs'
@@ -51,7 +129,7 @@ export function ActivityPage({ kind }: { kind?: Activity['kind'] }) {
 
 export function RecoveryPage() {
   const cluster = useCluster(15_000, true)
-  const activity = useQuery({ queryKey: activityQueryKey, queryFn: ({ signal }) => fetchActivity(signal) })
+  const activity = useQuery({ queryKey: activityQueryKey, queryFn: () => taxiService.getActivity(), enabled: demoMode })
   return (
     <div className="inner-page">
       <PageHeading title="Recovery" description="Check node availability and recovery events." showDemoLabel={demoMode}>
@@ -65,9 +143,10 @@ export function RecoveryPage() {
           {cluster.data.nodes.map((node) => <li key={node.id}><strong>Node {node.id} · {node.role}</strong><NodeAvailability status={node.status} /></li>)}
         </ul>}
       </section>
-      {activity.isPending && <p className="panel empty-state" role="status">Loading recovery events…</p>}
-      {activity.isError && <p className="panel empty-state" role="alert">Unable to load recovery events.</p>}
-      {activity.data && <ActivityList events={activity.data.filter((event) => event.kind === 'Recovery')} />}
+      {demoMode && activity.isPending && <p className="panel empty-state" role="status">Loading recovery events…</p>}
+      {demoMode && activity.isError && <p className="panel empty-state" role="alert">Unable to load recovery events.</p>}
+      {!demoMode && <RecoveryLogs canReplay />}
+      {demoMode && activity.data && <ActivityList events={activity.data.filter((event) => event.kind === 'Recovery')} />}
     </div>
   )
 }
@@ -108,15 +187,24 @@ export function TestLabPage() {
 }
 
 export function SettingsPage() {
+  const health = useQuery({
+    queryKey: ['server-health'],
+    queryFn: ({ signal }) => taxiApi.getHealth(signal),
+    enabled: !demoMode,
+    refetchInterval: 15_000,
+  })
   return (
     <div className="inner-page">
       <PageHeading title="Settings" />
       <section className="panel activity-panel" aria-labelledby="connection-title">
         <div className="section-heading"><h2 id="connection-title">Connection</h2></div>
         <dl className="event-list settings-list">
-          <div><dt>Application instance</dt><dd>Node {connectedNode} · Central</dd></div>
-          <div><dt>Data source</dt><dd>Local demo fixtures</dd></div>
+          <div><dt>Application instance</dt><dd>{demoMode ? `Node ${connectedNode} · Central` : health.data ? `Node ${health.data.nodeId}` : '—'}</dd></div>
+          <div><dt>Data source</dt><dd>{demoMode ? 'Local demo fixtures' : 'Fastify API'}</dd></div>
+          {!demoMode && <div><dt>Default isolation level</dt><dd>{health.data?.isolationLevel ?? '—'}</dd></div>}
         </dl>
+        {!demoMode && health.isPending && <p className="empty-state" role="status">Loading connection details…</p>}
+        {!demoMode && health.isError && <p className="empty-state" role="alert">{health.error.message} <button className="text-action" onClick={() => void health.refetch()}>Try again</button></p>}
       </section>
     </div>
   )

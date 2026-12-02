@@ -163,40 +163,52 @@ export function buildUpdateClause(patch: Omit<UpdateTripBody, 'isolationLevel'>)
 // MAIN CONCURRENCY LOGIC — IMPLEMENT THE THREE FUNCTIONS BELOW
 // ============================================================================
 
+export class TripReadUnavailableError extends Error {
+  constructor() {
+    super('A node was unavailable. The trip could not be located across all nodes.');
+  }
+}
+
 export async function globalRead(
   options: GlobalReadOptions,
 ): Promise<{ trip: Trip; meta: TxMetadata }> {
   const txId = randomUUID();
   const start = Date.now();
-  const targetNode = options.sourceNode ?? env.nodeId;
+  const preferredNode = options.sourceNode ?? env.nodeId;
   const isolationLevel = options.isolationLevel ?? env.isolationLevel;
+  const targetNodes = [...new Set<NodeId>([preferredNode, 1, 2, 3])];
+  const attemptedNodes: NodeId[] = [];
+  let unavailable = false;
 
-  let conn: PoolConnection | null = null;
-
-  try {
-    conn = await getNodeConnection(targetNode);
-
-    await conn.query(`SET SESSION TRANSACTION ISOLATION LEVEL ${isolationLevel}`);
-
-    await conn.beginTransaction();
-    const [rows] = await conn.execute<TripRow[]>(
-      'SELECT trip_id, pickup_date, pickup_borough, payment_method, total_amount, trip_distance FROM trips WHERE trip_id = ?',
-      [options.tripId],
-    );
-
-    await conn.commit();
-
-    if (!rows[0]) {
-      throw new NotFoundError(`Trip with ID ${options.tripId} not found on node ${targetNode}`);
+  for (const targetNode of targetNodes) {
+    attemptedNodes.push(targetNode);
+    let conn: PoolConnection | null = null;
+    try {
+      conn = await getNodeConnection(targetNode);
+      await conn.query(`SET SESSION TRANSACTION ISOLATION LEVEL ${isolationLevel}`);
+      await conn.beginTransaction();
+      const [[row]] = await conn.execute<TripRow[]>(
+        'SELECT trip_id, pickup_date, pickup_borough, payment_method, total_amount, trip_distance FROM trips WHERE trip_id = ?',
+        [options.tripId],
+      );
+      await conn.commit();
+      if (row) {
+        return {
+          trip: mapTripRow(row),
+          meta: { txId, coordinatorNode: env.nodeId, targetNodes: attemptedNodes, isolationLevel, attempts: attemptedNodes.length, durationMs: Date.now() - start },
+        };
+      }
+    } catch (error) {
+      unavailable = true;
+      options.logger.warn({ err: error, txId, targetNode }, 'Trip read failed on node');
+      await safeRollback(conn, options.logger, { txId, targetNode });
+    } finally {
+      conn?.release();
     }
-    
-    return { trip: mapTripRow(rows[0]), meta: { txId, coordinatorNode: env.nodeId, targetNodes: [targetNode], isolationLevel, attempts: 1, durationMs: Date.now() - start } };
-  } catch (err) {
-    await safeRollback(conn, options.logger, { txId, targetNode });
-    throw err;
-  } finally {
-    conn?.release();
   }
+
+  if (unavailable) throw new TripReadUnavailableError();
+  throw new NotFoundError(`Trip with ID ${options.tripId} not found on any node`);
 }
 
 export async function globalUpdate(
