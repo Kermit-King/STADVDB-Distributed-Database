@@ -190,8 +190,8 @@ export function BackendCases() {
         if (next) { setSelected(next.id); run.reset() }
       }}>{cases.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}</select></label>
       {isRead && <label>Trip ID <input required inputMode="numeric" pattern="[1-9][0-9]*" value={trip} disabled={run.isPending} onChange={(event) => setTrip(event.target.value)} /></label>}
-      <label>Partition <select value={partition} disabled={run.isPending || isReplay} onChange={(event) => setPartition(event.target.value === '3' ? 3 : 2)}>
-        <option value="2">Node 2</option><option value="3">Node 3</option></select></label>
+      {!isReplay && <label>Partition <select value={partition} disabled={run.isPending} onChange={(event) => setPartition(event.target.value === '3' ? 3 : 2)}>
+        <option value="2">Node 2</option><option value="3">Node 3</option></select></label>}
       <label>Isolation <select value={isolation} disabled={run.isPending} onChange={(event) => {
         const value = isolationLevels.find((level) => level === event.target.value)
         if (value) setIsolation(value)
@@ -199,7 +199,7 @@ export function BackendCases() {
       <Button type="submit" disabled={!canRun || run.isPending}>{run.isPending ? 'Running…' : 'Run case'}</Button>
     </form>
     {isOutage && <p className="empty-state">{recoveryPending ? `Trip #${recoveryPending.id} is waiting for its recovery case.` : `Take the test database on Node ${centralCase ? 1 : partition} offline before running.`}</p>}
-    {isReplay && <p className="empty-state">{recoveryPending ? `Bring Node ${recoveryPending.target} back online to replay trip #${recoveryPending.id}.` : 'Run the matching outage case in this tab first.'}</p>}
+    {isReplay && <p className="empty-state">{recoveryPending ? `Replay trip #${recoveryPending.id} from Node ${recoveryPending.source} to Node ${recoveryPending.target} after the target returns online.` : `Run Recovery ${centralCase ? 1 : 3} in this tab first to set the source and target for replay.`}</p>}
     {run.data?.read && <ConcurrentReadResult result={run.data.read} />}
     {run.isError && <p className="empty-state" role="alert">{errorText(run.error)}</p>}
     {history.length > 0 && <ol className="event-list" aria-label="Case run history" aria-live="polite">
