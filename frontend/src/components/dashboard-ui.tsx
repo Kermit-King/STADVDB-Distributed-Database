@@ -3,7 +3,7 @@ import { ArrowRight } from 'lucide-react'
 import { Link } from 'react-router'
 import type { Activity, NodeStatus } from '@/data/mock-service'
 
-export function PageHeading({ title, description, titleBadge, showDemoLabel = true, children }: {
+export function PageHeading({ title, description, titleBadge, showDemoLabel = false, children }: {
   title: string
   description?: string
   titleBadge?: ReactNode

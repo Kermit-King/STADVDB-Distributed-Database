@@ -259,7 +259,7 @@ export function SettingsPage() {
   })
   return (
     <div className="inner-page">
-      <PageHeading title="Settings" />
+      <PageHeading title="Settings" showDemoLabel={demoMode} />
       <section className="panel activity-panel" aria-labelledby="connection-title">
         <div className="section-heading"><h2 id="connection-title">Connection</h2></div>
         <dl className="event-list settings-list">
