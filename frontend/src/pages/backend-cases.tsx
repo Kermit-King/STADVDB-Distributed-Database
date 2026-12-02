@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { Button } from '@/components/ui/button'
 import { ApiError, demoMode, isolationLevels, taxiApi } from '@/data/taxi-api'
@@ -21,6 +21,44 @@ const cases = [
 type CaseId = typeof cases[number]['id']
 type Pending = { id: number; txId: string; source: NodeId; target: NodeId }
 type Result = { verdict: 'Pass' | 'Fail'; evidence: string[] }
+
+type SavedRun = {
+  scenario: string
+  isolation: IsolationLevel
+  recordedAt: string
+  verdict: Result['verdict'] | 'Inconclusive'
+  evidence: string[]
+}
+
+function useSavedLabState<T>(name: string, initial: T) {
+  const key = `nyc-taxi:test-lab:v1:${name}`
+  const [value, setValue] = useState<T>(() => {
+    try {
+      const saved = window.sessionStorage.getItem(key)
+      return saved === null ? initial : JSON.parse(saved) as T
+    } catch {
+      return initial
+    }
+  })
+  useEffect(() => {
+    try {
+      window.sessionStorage.setItem(key, JSON.stringify(value))
+    } catch {
+      // The cases remain usable when browser storage is disabled.
+    }
+  }, [key, value])
+  return [value, setValue] as const
+}
+
+function exportRuns(history: SavedRun[]) {
+  const file = new Blob([JSON.stringify(history, null, 2)], { type: 'application/json' })
+  const url = URL.createObjectURL(file)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = 'test-lab-results.json'
+  link.click()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
 
 function requireCondition(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message)
@@ -55,9 +93,9 @@ export function BackendCases() {
   const [trip, setTrip] = useState('')
   const [partition, setPartition] = useState<2 | 3>(2)
   const [isolation, setIsolation] = useState<IsolationLevel>('REPEATABLE READ')
-  const [centralPending, setCentralPending] = useState<Pending>()
-  const [partitionPending, setPartitionPending] = useState<Pending>()
-  const [history, setHistory] = useState<Array<Result & { scenario: string; isolation: IsolationLevel }>>([])
+  const [centralPending, setCentralPending] = useSavedLabState<Pending | null>('central-pending', null)
+  const [partitionPending, setPartitionPending] = useSavedLabState<Pending | null>('partition-pending', null)
+  const [history, setHistory] = useSavedLabState<SavedRun[]>('history', [])
   const centralCase = selected.startsWith('central-')
   const recoveryPending = centralCase ? centralPending : partitionPending
   const isRead = selected === 'read-read'
@@ -161,8 +199,8 @@ export function BackendCases() {
             const deleted = await taxiApi.deleteTrip(cleanupId)
             requireCondition(!deleted.meta.pendingRecoveryNodes?.length, 'Cleanup is pending on a replica.')
             evidence.push(`Removed disposable trip #${cleanupId}.`)
-            if (isReplay && centralCase) setCentralPending(undefined)
-            if (isReplay && !centralCase) setPartitionPending(undefined)
+            if (isReplay && centralCase) setCentralPending(null)
+            if (isReplay && !centralCase) setPartitionPending(null)
           } catch (error) {
             verdict = 'Fail'
             evidence.push(`Cleanup for trip #${cleanupId}: ${errorText(error)}`)
@@ -172,9 +210,22 @@ export function BackendCases() {
       return { verdict, evidence } satisfies Result
     },
     onSuccess: (result) => {
-      if ('read' in result) return
       const scenario = cases.find(({ id }) => id === selected)?.label ?? selected
-      setHistory((runs) => [...runs, { ...result, scenario, isolation }])
+      const recordedAt = new Date().toISOString()
+      const read = result.read
+      if (read) {
+        const evidence = [
+          `Trip #${read.tripId}`,
+          ...read.reads.map(({ requested, response, error }) => response
+            ? `Node ${requested} requested, Node ${response.meta.targetNodes.at(-1)} served · ${response.meta.durationMs} ms · ${response.meta.txId}`
+            : `Node ${requested}: ${error}`),
+          ...(read.differences.length ? [`Differing fields: ${read.differences.join(', ')}`] : []),
+        ]
+        setHistory((runs) => [...runs, { scenario, isolation, recordedAt, verdict: read.verdict, evidence }])
+      } else if (result.verdict && result.evidence) {
+        const { verdict, evidence } = result
+        setHistory((runs) => [...runs, { scenario, isolation, recordedAt, verdict, evidence }])
+      }
     },
   })
 
@@ -202,10 +253,14 @@ export function BackendCases() {
     {isReplay && <p className="empty-state">{recoveryPending ? `Replay trip #${recoveryPending.id} from Node ${recoveryPending.source} to Node ${recoveryPending.target} after the target returns online.` : `Run Recovery ${centralCase ? 1 : 3} in this tab first to set the source and target for replay.`}</p>}
     {run.data?.read && <ConcurrentReadResult result={run.data.read} />}
     {run.isError && <p className="empty-state" role="alert">{errorText(run.error)}</p>}
+    {history.length > 0 && <div className="section-heading">
+      <h3>Run history</h3>
+      <Button variant="outline" onClick={() => exportRuns(history)}>Export results</Button>
+    </div>}
     {history.length > 0 && <ol className="event-list" aria-label="Case run history" aria-live="polite">
       {history.map((result, index) => <li key={index}><div>
         <strong>Run {index + 1} · {result.scenario} · {result.verdict}</strong>
-        <small>{result.isolation}</small>
+        <small>{result.isolation} · <time dateTime={result.recordedAt}>{result.recordedAt}</time></small>
         {result.evidence.map((line, step) => <small key={step}>{line}</small>)}
       </div></li>)}
     </ol>}

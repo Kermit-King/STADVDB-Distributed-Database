@@ -22,9 +22,7 @@ export async function runConcurrentReadCase({ tripId, partition, isolation }: Ca
   const differences = left && right
     ? (Object.keys(left) as (keyof ReadResult['trip'])[]).filter((field) => left[field] !== right[field])
     : []
-  return {
-    tripId, reads, differences,
-    verdict: !servedDirectly ? 'Inconclusive' : differences.length ? 'Fail' : 'Pass',
-  }
+  const verdict: 'Inconclusive' | 'Fail' | 'Pass' = !servedDirectly ? 'Inconclusive' : differences.length ? 'Fail' : 'Pass'
+  return { tripId, reads, differences, verdict }
 }
 

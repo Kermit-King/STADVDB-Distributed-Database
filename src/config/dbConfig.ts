@@ -9,7 +9,7 @@ export const dbConfig: Record<NodeName, PoolOptions> = {
         host: process.env.NODE1_HOST || "103.231.240.136",
         port: parseInt(process.env.NODE1_PORT || "61213", 10),
         user: process.env.DB_USER || "ddb_user",
-        password: process.env.DB_PASSWORD || "Password1",
+        password: process.env.DB_PASSWORD,
         database: process.env.DB_NAME || "mco2_db",
         connectTimeout: 5000,
         allowPublicKeyRetrieval: true
@@ -18,7 +18,7 @@ export const dbConfig: Record<NodeName, PoolOptions> = {
         host: process.env.NODE2_HOST || "103.231.240.136",
         port: parseInt(process.env.NODE2_PORT || "61214", 10),
         user: process.env.DB_USER || "ddb_user",
-        password: process.env.DB_PASSWORD || "Password1",
+        password: process.env.DB_PASSWORD,
         database: process.env.DB_NAME || "mco2_db",
         connectTimeout: 5000,
         allowPublicKeyRetrieval: true
@@ -27,7 +27,7 @@ export const dbConfig: Record<NodeName, PoolOptions> = {
         host: process.env.NODE3_HOST || "103.231.240.136",
         port: parseInt(process.env.NODE3_PORT || "61215", 10),
         user: process.env.DB_USER || "ddb_user",
-        password: process.env.DB_PASSWORD || "Password1",
+        password: process.env.DB_PASSWORD,
         database: process.env.DB_NAME || "mco2_db",
         connectTimeout: 5000,
         allowPublicKeyRetrieval: true
