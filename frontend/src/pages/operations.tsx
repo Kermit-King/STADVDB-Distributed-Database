@@ -1,6 +1,5 @@
 import { useState } from 'react'
-import { BackendWriteCases } from './backend-write-cases'
-import { ConcurrentReadCase } from './concurrent-read-case'
+import { BackendCases } from './backend-cases'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useSearchParams } from 'react-router'
 import { ActivityList, NodeAvailability, PageHeading } from '@/components/dashboard-ui'
@@ -226,8 +225,7 @@ export function TestLabPage() {
       <PageHeading title="Test Lab" description="Run database test cases and preview node availability." showDemoLabel={demoMode} />
       <section className="test-lab-group" aria-labelledby="backend-cases-heading">
         <h2 id="backend-cases-heading">Backend cases</h2>
-        <ConcurrentReadCase />
-        <BackendWriteCases />
+        <BackendCases />
       </section>
       <section className="test-lab-group" aria-labelledby="visual-tests-heading">
         <h2 id="visual-tests-heading">Visual tests</h2>

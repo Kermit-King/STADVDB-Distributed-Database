@@ -3,10 +3,13 @@ import { useMutation } from '@tanstack/react-query'
 import { Button } from '@/components/ui/button'
 import { ApiError, demoMode, isolationLevels, taxiApi } from '@/data/taxi-api'
 import type { IsolationLevel } from '@/data/taxi-api'
+import { runConcurrentReadCase } from '@/data/concurrent-read'
+import { ConcurrentReadResult } from './concurrent-read-case'
 import type { NodeId } from '@/data/mock-service'
 
 const sandbox = import.meta.env.DEV && import.meta.env.VITE_TEST_LAB_SANDBOX === 'true' && !demoMode
 const cases = [
+  { id: 'read-read', label: 'Concurrency 1 · Concurrent reads' },
   { id: 'read-write', label: 'Concurrency 2 · Write and concurrent reads' },
   { id: 'write-write', label: 'Concurrency 3 · Concurrent writes' },
   { id: 'central-outage', label: 'Recovery 1 · Write while Node 1 is down' },
@@ -47,8 +50,9 @@ async function findLog(pending: Pending) {
 
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error)
 
-export function BackendWriteCases() {
-  const [selected, setSelected] = useState<CaseId>('read-write')
+export function BackendCases() {
+  const [selected, setSelected] = useState<CaseId>('read-read')
+  const [trip, setTrip] = useState('')
   const [partition, setPartition] = useState<2 | 3>(2)
   const [isolation, setIsolation] = useState<IsolationLevel>('REPEATABLE READ')
   const [centralPending, setCentralPending] = useState<Pending>()
@@ -56,11 +60,17 @@ export function BackendWriteCases() {
   const [history, setHistory] = useState<Array<Result & { scenario: string; isolation: IsolationLevel }>>([])
   const centralCase = selected.startsWith('central-')
   const recoveryPending = centralCase ? centralPending : partitionPending
+  const isRead = selected === 'read-read'
+  const tripId = Number(trip)
+  const validTrip = /^[1-9]\d*$/.test(trip) && Number.isSafeInteger(tripId)
   const isOutage = selected.endsWith('-outage')
   const isReplay = selected.endsWith('-return')
 
+  const canRun = isRead ? !demoMode && validTrip
+    : sandbox && !(isOutage && recoveryPending) && (!isReplay || Boolean(recoveryPending))
   const run = useMutation({
-    mutationFn: async (): Promise<Result> => {
+    mutationFn: async () => {
+      if (isRead) return { read: await runConcurrentReadCase({ tripId, partition, isolation }) }
       const evidence: string[] = []
       let cleanupId: number | undefined
       let verdict: Result['verdict'] = 'Pass'
@@ -159,32 +169,38 @@ export function BackendWriteCases() {
           }
         }
       }
-      return { verdict, evidence }
+      return { verdict, evidence } satisfies Result
     },
     onSuccess: (result) => {
+      if ('read' in result) return
       const scenario = cases.find(({ id }) => id === selected)?.label ?? selected
       setHistory((runs) => [...runs, { ...result, scenario, isolation }])
     },
   })
 
-  return <section className="panel activity-panel" aria-labelledby="sandbox-cases-title">
-    <div className="section-heading"><h3 id="sandbox-cases-title">Write, failure, and recovery cases</h3></div>
-    {!sandbox && <p className="empty-state">Run these cases from a local frontend connected to a dedicated test cluster. The cases create test trips and may replay queued writes.</p>}
-    <form className="table-toolbar" onSubmit={(event) => { event.preventDefault(); if (sandbox && !run.isPending) run.mutate() }}>
+  return <section className="panel activity-panel" aria-labelledby="backend-cases-heading">
+    {isRead && <p className="empty-state">{demoMode
+      ? 'Switch to live mode to compare the trip on Node 1 and its partition.'
+      : 'Choose a trip stored on Node 1 and the selected partition.'}</p>}
+    {!isRead && !sandbox && <p className="empty-state">Run these cases from a local frontend connected to a dedicated test cluster. The cases create test trips and may replay queued writes.</p>}
+    <form className="table-toolbar" onSubmit={(event) => { event.preventDefault(); if (canRun && !run.isPending) run.mutate() }}>
       <label>Case <select value={selected} disabled={run.isPending} onChange={(event) => {
         const next = cases.find(({ id }) => id === event.target.value)
-        if (next) setSelected(next.id)
+        if (next) { setSelected(next.id); run.reset() }
       }}>{cases.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}</select></label>
+      {isRead && <label>Trip ID <input required inputMode="numeric" pattern="[1-9][0-9]*" value={trip} disabled={run.isPending} onChange={(event) => setTrip(event.target.value)} /></label>}
       <label>Partition <select value={partition} disabled={run.isPending || isReplay} onChange={(event) => setPartition(event.target.value === '3' ? 3 : 2)}>
         <option value="2">Node 2</option><option value="3">Node 3</option></select></label>
       <label>Isolation <select value={isolation} disabled={run.isPending} onChange={(event) => {
         const value = isolationLevels.find((level) => level === event.target.value)
         if (value) setIsolation(value)
       }}>{isolationLevels.map((level) => <option key={level}>{level}</option>)}</select></label>
-      <Button type="submit" disabled={!sandbox || run.isPending || ((isOutage && Boolean(recoveryPending)) || (isReplay && !recoveryPending))}>{run.isPending ? 'Running…' : 'Run case'}</Button>
+      <Button type="submit" disabled={!canRun || run.isPending}>{run.isPending ? 'Running…' : 'Run case'}</Button>
     </form>
     {isOutage && <p className="empty-state">{recoveryPending ? `Trip #${recoveryPending.id} is waiting for its recovery case.` : `Take the test database on Node ${centralCase ? 1 : partition} offline before running.`}</p>}
     {isReplay && <p className="empty-state">{recoveryPending ? `Bring Node ${recoveryPending.target} back online to replay trip #${recoveryPending.id}.` : 'Run the matching outage case in this tab first.'}</p>}
+    {run.data?.read && <ConcurrentReadResult result={run.data.read} />}
+    {run.isError && <p className="empty-state" role="alert">{errorText(run.error)}</p>}
     {history.length > 0 && <ol className="event-list" aria-label="Case run history" aria-live="polite">
       {history.map((result, index) => <li key={index}><div>
         <strong>Run {index + 1} · {result.scenario} · {result.verdict}</strong>
