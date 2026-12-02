@@ -87,11 +87,10 @@ export default function OverviewPage() {
 
   return (
     <div className="overview">
-      <PageHeading title="Overview" description="Distributed NYC taxi trip database" showDemoLabel={false}
-        titleBadge={healthierNodes !== undefined && (healthierNodes === 3
+      <PageHeading title="Overview" description="Distributed NYC taxi trip database" showDemoLabel={false}>
+        {healthierNodes !== undefined && (healthierNodes === 3
           ? <Status>System online</Status>
           : <Status tone="warning">{healthierNodes} of 3 nodes online</Status>)}
-      >
         {refreshedAt && <time className="refresh-time" dateTime={refreshedAt.toISOString()}>Updated {refreshedAt.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</time>}
         {demoMode && <button type="button" className="playback-button" onClick={() => setPlaying((wasPlaying) => !wasPlaying)}>
           {playing ? <><Pause size={14} aria-hidden="true" /> Pause demo</> : <><Play size={14} aria-hidden="true" /> Resume demo</>}

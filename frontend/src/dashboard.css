@@ -51,10 +51,12 @@
 .nav-link:last-child { margin-top: auto; }
 .sidebar :focus-visible { outline-color: #dedede; outline-offset: 2px; }
 .sidebar ::selection { background: #454545; color: #fff; }
-.main-content { min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; margin: var(--workspace-gutter) var(--workspace-gutter) var(--workspace-gutter) 0; padding: 20px var(--workspace-padding) 36px; border-radius: 18px; background: var(--canvas); outline: none; }
+.main-content { container-type: inline-size; min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; margin: var(--workspace-gutter) var(--workspace-gutter) var(--workspace-gutter) 0; padding: 20px var(--workspace-padding) 36px; border-radius: 18px; background: var(--canvas); outline: none; }
 .main-content:focus { outline: none; }
 .main-content { scrollbar-width: thin; scrollbar-color: #b7b7b7 transparent; }
-.overview, .inner-page { width: 100%; max-width: 1520px; margin-inline: auto; }
+.overview, .inner-page { width: 100%; margin-inline: auto; }
+.overview { --overview-width: 1120px; max-width: var(--overview-width); }
+.inner-page { max-width: 1520px; }
 .overview-metrics-loading { visibility: hidden; }
 .inner-page { display: grid; gap: 19px; align-content: start; }
 .test-lab-group { display: grid; gap: 12px; min-width: 0; }
@@ -80,7 +82,7 @@
 @keyframes refresh { to { transform: rotate(360deg); } }
 
 .topology { position: relative; isolation: isolate; height: 258px; margin: 4px 0 16px; }
-.topology-art { position: absolute; inset: -22px -10px 0; z-index: -2; pointer-events: none; background: url('./assets/nyc-taxi-background.png') right center / cover no-repeat; mix-blend-mode: multiply; opacity: .84; mask-image: linear-gradient(to right, transparent, black 37%), linear-gradient(to bottom, transparent, black 25%, black 65%, transparent); mask-composite: intersect; }
+.topology-art { position: absolute; inset: -22px 0 0; right: calc(-1 * (max(0px, (100cqw - var(--overview-width)) / 2) + var(--workspace-padding) - 8px)); z-index: -2; pointer-events: none; background: url('./assets/nyc-taxi-background.png') right center / auto 150% no-repeat; opacity: .62; mask-image: linear-gradient(to bottom, black 65%, transparent); }
 .topology-connections { position: absolute; z-index: 0; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
 .topology-connections g { color: #9aa9bf; }
 .topology-connections g[data-link-state='active'] { color: #4d87f0; }
