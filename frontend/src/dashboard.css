@@ -79,7 +79,7 @@
 @keyframes refresh { to { transform: rotate(360deg); } }
 
 .topology { position: relative; isolation: isolate; height: 258px; margin: 4px 0 16px; }
-.topology-art { position: absolute; inset: -22px -10px 0 23%; z-index: -2; pointer-events: none; background: url('./assets/nyc-skyline.jpg') right center / min(100%, 670px) auto no-repeat; mix-blend-mode: multiply; opacity: .62; mask-image: linear-gradient(to right, transparent, black 37%), linear-gradient(to bottom, transparent, black 25%, black 65%, transparent); mask-composite: intersect; }
+.topology-art { position: absolute; inset: -22px -10px 0; z-index: -2; pointer-events: none; background: url('./assets/nyc-taxi-background.png') right center / cover no-repeat; mix-blend-mode: multiply; opacity: .84; mask-image: linear-gradient(to right, transparent, black 37%), linear-gradient(to bottom, transparent, black 25%, black 65%, transparent); mask-composite: intersect; }
 .topology-connections { position: absolute; z-index: 0; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
 .topology-connections g { color: #9aa9bf; }
 .topology-connections g[data-link-state='active'] { color: #4d87f0; }

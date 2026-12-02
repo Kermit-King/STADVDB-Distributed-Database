@@ -10,6 +10,8 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { countFormat, formatPickupDate, taxiService } from '@/data/mock-service'
 import type { Trip, TripInput } from '@/data/mock-service'
 
+import { demoMode, taxiApi, toDisplayTrip } from '@/data/taxi-api'
+
 const boroughs = ['Bronx', 'Brooklyn', 'EWR', 'Manhattan', 'Queens', 'Staten Island', 'Unknown']
 const paymentMethods = ['Credit Card', 'Cash', 'Flex Fare', 'No Charge', 'Dispute', 'Voided Trip', 'Unknown']
 const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
@@ -55,7 +57,7 @@ function TripTable({ rows, onAction }: { rows: Trip[]; onAction: (action: TripDi
 function TripFields({ trip }: { trip?: Trip }) {
   return (
     <div className="trip-form-fields">
-      <label>Pickup date<input name="pickup_date" type="date" defaultValue={trip?.pickup_date} required /></label>
+      <label>Pickup date<input name="pickup_date" type="date" defaultValue={trip?.pickup_date} disabled={!demoMode && Boolean(trip)} required /></label>
       <label>Borough<select name="pickup_borough" defaultValue={trip?.pickup_borough ?? ''} required>
         <option value="" disabled>Select borough</option>
         {boroughs.map((borough) => <option key={borough}>{borough}</option>)}
@@ -65,8 +67,8 @@ function TripFields({ trip }: { trip?: Trip }) {
         {paymentMethods.map((method) => <option key={method}>{method}</option>)}
       </select></label>
       <div className="trip-form-numbers">
-        <label>Total amount (USD)<input name="total_amount" type="number" step="0.01" min="0" max="99999999.99" defaultValue={trip?.total_amount} required /></label>
-        <label>Distance (mi)<input name="trip_distance" type="number" step="0.01" min="0" max="999999.99" defaultValue={trip?.trip_distance} required /></label>
+        <label>Total amount (USD)<input name="total_amount" type="number" step="0.01" min={demoMode ? 0 : 0.01} max={demoMode ? 99999999.99 : 999.99} defaultValue={trip?.total_amount} required /></label>
+        <label>Distance (mi)<input name="trip_distance" type="number" step="0.01" min={demoMode ? 0 : 0.01} max={demoMode ? 999999.99 : 199.99} defaultValue={trip?.trip_distance} required /></label>
       </div>
     </div>
   )
@@ -79,13 +81,20 @@ export function TripsPage() {
   const lastTrigger = useRef<HTMLElement | null>(null)
   const addButton = useRef<HTMLButtonElement>(null)
   const queryClient = useQueryClient()
-  const query = useQuery({ queryKey: tripsQueryKey, queryFn: taxiService.getTrips })
   const term = params.get('q') ?? ''
+  const tripId = /^[1-9]\d*$/.test(term) && Number.isSafeInteger(Number(term)) ? Number(term) : null
+  const query = useQuery({
+    queryKey: demoMode ? tripsQueryKey : [...tripsQueryKey, tripId],
+    queryFn: ({ signal }) => demoMode ? taxiService.getTrips() : taxiApi.findTrip(tripId!, signal),
+    enabled: demoMode || tripId !== null,
+    retry: false,
+  })
   const borough = params.get('borough') ?? ''
   const payment = params.get('payment') ?? ''
   const date = params.get('date') ?? ''
   const requestedPage = Number(params.get('page') ?? 1)
   const matches = useMemo(() => {
+    if (!demoMode) return query.data ?? []
     const search = term.trim().toLowerCase()
     const searchId = search.replace(/[,#]/g, '').trim()
     return (query.data ?? []).filter((trip) =>
@@ -99,14 +108,30 @@ export function TripsPage() {
   const rows = useMemo(() => matches.slice(start, start + pageSize), [matches, start])
 
   const mutation = useMutation({
-    mutationFn: ({ action, input }: { action: TripDialog; input?: TripInput }) => {
-      if (action.mode === 'delete') return taxiService.deleteTrip(action.trip.trip_id)
+    mutationFn: async ({ action, input }: { action: TripDialog; input?: TripInput }) => {
+      if (action.mode === 'delete') {
+        if (!demoMode) return taxiApi.deleteTrip(action.trip.trip_id)
+        return taxiService.deleteTrip(action.trip.trip_id)
+      }
       if (!input) throw new Error('Enter the trip details.')
+      if (!demoMode) return taxiApi.saveTrip(input, action.mode === 'edit' ? action.trip.trip_id : undefined)
       return taxiService.saveTrip(input, action.mode === 'edit' ? action.trip.trip_id : undefined)
     },
-    onSuccess: async (_result, { action }) => {
+    onSuccess: async (result, { action }) => {
       await queryClient.invalidateQueries({ queryKey: tripsQueryKey })
       setDialog(null)
+      if (!demoMode) {
+        const pending = result?.meta.pendingRecoveryNodes ?? []
+        const message = action.mode === 'delete' ? 'Trip deleted.' : 'Trip saved.'
+        setFeedback(pending.length ? `${message} Recovery pending on node ${pending.join(', ')}.` : message)
+        if (action.mode === 'add' && result?.trip) {
+          const trip = toDisplayTrip(result.trip)
+          queryClient.setQueryData([...tripsQueryKey, trip.trip_id], [trip])
+          setParams({ q: String(trip.trip_id) })
+        }
+        if (action.mode === 'delete') setParams({})
+        return
+      }
       setFeedback(action.mode === 'delete' ? 'Trip deleted from the demo.' : action.mode === 'add' ? 'Trip added to the demo.' : 'Trip updated in the demo.')
     },
   })
@@ -147,12 +172,21 @@ export function TripsPage() {
 
   return (
     <div className="inner-page">
-      <PageHeading title="Trips" description="Browse and manage NYC taxi trips.">
+      <PageHeading title="Trips" description={demoMode ? "Browse and manage NYC taxi trips." : "Look up an exact trip ID or add a trip."} showDemoLabel={demoMode}>
         <Button ref={addButton} size="lg" onClick={() => openDialog({ mode: 'add' })}><Plus /> Add trip</Button>
       </PageHeading>
       <div role="status" className={feedback ? 'save-feedback' : 'sr-only'}>{feedback}</div>
       <section className="panel trips-panel" aria-label="Manage trips">
-        <div className="table-toolbar">
+        {!demoMode && <form className="table-toolbar" onSubmit={(event) => {
+          event.preventDefault()
+          const id = String(new FormData(event.currentTarget).get('tripId')).trim()
+          setParams({ q: id })
+          if (id === term) void query.refetch()
+        }}>
+          <input name="tripId" aria-label="Trip ID" placeholder="Trip ID" inputMode="numeric" pattern="[1-9][0-9]*" required defaultValue={term} key={term} />
+          <Button type="submit" variant="outline">Find trip</Button>
+        </form>}
+        {demoMode && <div className="table-toolbar">
           <label className="table-search"><Search size={16} aria-hidden="true" /><input aria-label="Search by trip ID or borough" type="search" placeholder="Search by ID or borough" value={term} onChange={(event) => updateFilter('q', event.target.value)} /></label>
           <select aria-label="Filter by borough" value={borough} onChange={(event) => updateFilter('borough', event.target.value)}>
             <option value="">All boroughs</option>{boroughs.map((option) => <option key={option}>{option}</option>)}
@@ -162,18 +196,19 @@ export function TripsPage() {
           </select>
           <input aria-label="Filter by pickup date" type="date" value={date} onChange={(event) => updateFilter('date', event.target.value)} />
           {(term || borough || payment || date) && <Button variant="ghost" onClick={() => setParams({})}>Clear filters</Button>}
-        </div>
-        {query.isPending && <p className="empty-state" role="status">Loading trips…</p>}
-        {query.isError && <p className="empty-state" role="alert">Unable to load trips. <button className="text-action" onClick={() => void query.refetch()}>Try again</button></p>}
+        </div>}
+        {!demoMode && tripId === null && <p className="empty-state">Enter a valid trip ID to look up a record.</p>}
+        {query.isLoading && <p className="empty-state" role="status">Loading trips…</p>}
+        {query.isError && <p className="empty-state" role="alert">{query.error.message} <button className="text-action" onClick={() => void query.refetch()}>Try again</button></p>}
         {query.isSuccess && (rows.length ? <TripTable rows={rows} onAction={openDialog} /> : <p className="empty-state">No trips match these filters.</p>)}
-        <div className="pagination">
+        {demoMode && <div className="pagination">
           <span>{matches.length ? `${start + 1}–${start + rows.length} of ${matches.length} trips` : '0 trips'}</span>
           <div>
             <Button variant="outline" size="icon" aria-label="Previous page" disabled={page <= 1} onClick={() => updateFilter('page', String(page - 1))}><ChevronLeft /></Button>
             <span>Page {page} of {pageCount}</span>
             <Button variant="outline" size="icon" aria-label="Next page" disabled={page >= pageCount} onClick={() => updateFilter('page', String(page + 1))}><ChevronRight /></Button>
           </div>
-        </div>
+        </div>}
       </section>
       <Dialog open={dialog !== null} onOpenChange={(open) => { if (!open && !mutation.isPending) setDialog(null) }}>
         <DialogContent className="trip-dialog" showCloseButton={!mutation.isPending} onCloseAutoFocus={(event) => {
@@ -183,7 +218,7 @@ export function TripsPage() {
         }}>
           <DialogHeader>
             <DialogTitle>{dialogTitle}</DialogTitle>
-            <DialogDescription>{dialog?.mode === 'delete' ? `Remove trip #${countFormat.format(dialog.trip.trip_id)} from this demo?` : 'Changes apply to your current demo session.'}</DialogDescription>
+            <DialogDescription>{!demoMode ? (dialog?.mode === 'delete' ? 'Delete this trip from the database?' : 'Changes are sent to the database.') : dialog?.mode === 'delete' ? `Remove trip #${countFormat.format(dialog.trip.trip_id)} from this demo?` : 'Changes apply to your current demo session.'}</DialogDescription>
           </DialogHeader>
           {dialog && <form className="trip-dialog-form" onSubmit={submitTrip}>
             {dialog.mode !== 'delete' && <TripFields trip={dialog.mode === 'edit' ? dialog.trip : undefined} />}

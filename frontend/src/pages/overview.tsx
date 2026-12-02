@@ -8,6 +8,8 @@ import { NodeTopology } from '@/components/node-topology'
 import { useCluster } from '@/data/cluster-query'
 import { countFormat, parseNodeId, periods, taxiService } from '@/data/mock-service'
 
+import { demoMode } from '@/data/taxi-api'
+
 type TrendPoint = { transactions: number; replications: number; successRate: number | null }
 type TrendKey = keyof TrendPoint
 
@@ -29,7 +31,7 @@ export default function OverviewPage() {
   const [playing, setPlaying] = useState(true)
   const selected = parseNodeId(params.get('node'))
   const period = periods.find(({ id }) => id === params.get('period')) ?? periods[0]
-  const cluster = useCluster(playing ? 4_000 : false)
+  const cluster = useCluster(!demoMode || playing ? 4_000 : false, true)
   const overview = useQuery({
     queryKey: ['node-overview', selected, period.id],
     queryFn: () => taxiService.getNodeOverview(selected, period.start, period.end),
@@ -68,9 +70,9 @@ export default function OverviewPage() {
           : <Status tone="warning">{healthierNodes} of 3 nodes online</Status>)}
       >
         {refreshedAt && <time className="refresh-time" dateTime={refreshedAt.toISOString()}>Updated {refreshedAt.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</time>}
-        <button type="button" className="playback-button" onClick={() => setPlaying((wasPlaying) => !wasPlaying)}>
+        {demoMode && <button type="button" className="playback-button" onClick={() => setPlaying((wasPlaying) => !wasPlaying)}>
           {playing ? <><Pause size={14} aria-hidden="true" /> Pause demo</> : <><Play size={14} aria-hidden="true" /> Resume demo</>}
-        </button>
+        </button>}
         <button type="button" className="icon-button" title="Refresh node status" aria-label="Refresh node status" disabled={cluster.isFetching} onClick={() => void cluster.refetch()}>
           <RefreshCw size={17} className={cluster.isFetching ? 'refreshing' : undefined} aria-hidden="true" />
         </button>
@@ -80,6 +82,7 @@ export default function OverviewPage() {
         <NodeTopology nodes={cluster.data.nodes} links={cluster.data.links} animate={playing} selected={selected} onSelect={(id) => changeFilter('node', String(id))} />
       ) : cluster.isPending && <p className="panel empty-state" role="status">Loading nodes…</p>}
 
+      {!demoMode && <p className="demo-label">Seed record counts · Demo transaction metrics</p>}
       {node && <section className="overview-details" aria-labelledby="node-details-title">
         <div className="details-heading">
           <div className="node-heading">
