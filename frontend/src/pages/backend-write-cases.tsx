@@ -1,0 +1,196 @@
+import { useState } from 'react'
+import { useMutation } from '@tanstack/react-query'
+import { Button } from '@/components/ui/button'
+import { ApiError, demoMode, isolationLevels, taxiApi } from '@/data/taxi-api'
+import type { IsolationLevel } from '@/data/taxi-api'
+import type { NodeId } from '@/data/mock-service'
+
+const sandbox = import.meta.env.DEV && import.meta.env.VITE_TEST_LAB_SANDBOX === 'true' && !demoMode
+const cases = [
+  { id: 'read-write', label: 'Concurrency 2 · Write and concurrent reads' },
+  { id: 'write-write', label: 'Concurrency 3 · Concurrent writes' },
+  { id: 'central-outage', label: 'Recovery 1 · Write while Node 1 is down' },
+  { id: 'central-return', label: 'Recovery 2 · Replay after Node 1 returns' },
+  { id: 'partition-outage', label: 'Recovery 3 · Write while the partition is down' },
+  { id: 'partition-return', label: 'Recovery 4 · Replay after the partition returns' },
+] as const
+
+type CaseId = typeof cases[number]['id']
+type Pending = { id: number; txId: string; source: NodeId; target: NodeId }
+type Result = { verdict: 'Pass' | 'Fail'; evidence: string[] }
+
+function requireCondition(condition: unknown, message: string): asserts condition {
+  if (!condition) throw new Error(message)
+}
+
+async function readDirect(id: number, node: NodeId, isolation: IsolationLevel) {
+  const response = await taxiApi.readTripForCase(id, node, isolation, AbortSignal.timeout(15_000))
+  requireCondition(response.meta.targetNodes.at(-1) === node, `Read requested from Node ${node} used fallback.`)
+  requireCondition(response.meta.isolationLevel === isolation, 'The requested isolation level was not applied.')
+  return response.trip
+}
+
+async function createFixture(partition: 2 | 3, isolation: IsolationLevel, coordinator?: NodeId) {
+  return taxiApi.saveTrip({
+    pickup_date: partition === 2 ? '2026-06-10' : '2026-06-20',
+    pickup_borough: 'Queens', payment_method: 'Cash', total_amount: '10.00', trip_distance: '2.00',
+  }, undefined, isolation, coordinator)
+}
+
+async function findLog(pending: Pending) {
+  for (let offset = 0; offset <= 1_000_000; offset += 100) {
+    const page = await taxiApi.getRecoveryLogs(pending.source, 100, offset)
+    const entry = page.logs.find((row) => row.transactionId === pending.txId && row.targetNode === `node${pending.target}`)
+    if (entry || !page.hasMore) return entry
+  }
+}
+
+const errorText = (error: unknown) => error instanceof Error ? error.message : String(error)
+
+export function BackendWriteCases() {
+  const [selected, setSelected] = useState<CaseId>('read-write')
+  const [partition, setPartition] = useState<2 | 3>(2)
+  const [isolation, setIsolation] = useState<IsolationLevel>('REPEATABLE READ')
+  const [centralPending, setCentralPending] = useState<Pending>()
+  const [partitionPending, setPartitionPending] = useState<Pending>()
+  const [history, setHistory] = useState<Array<Result & { scenario: string; isolation: IsolationLevel }>>([])
+  const centralCase = selected.startsWith('central-')
+  const recoveryPending = centralCase ? centralPending : partitionPending
+  const isOutage = selected.endsWith('-outage')
+  const isReplay = selected.endsWith('-return')
+
+  const run = useMutation({
+    mutationFn: async (): Promise<Result> => {
+      const evidence: string[] = []
+      let cleanupId: number | undefined
+      let verdict: Result['verdict'] = 'Pass'
+      try {
+        if (isReplay) {
+          const pending = recoveryPending
+          requireCondition(pending, 'Run the matching outage case first.')
+          const health = await taxiApi.getHealth()
+          requireCondition(health.nodes[pending.source].ok && health.nodes[pending.target].ok, 'Bring both test nodes online before replaying.')
+          let log = await findLog(pending)
+          requireCondition(log, 'The test transaction is missing from the recovery log.')
+          if (log.status !== 'SYNCED') {
+            const replay = await taxiApi.replayRecovery(pending.source, pending.target)
+            evidence.push(`Replay processed ${replay.syncedCount} entries.`)
+            log = await findLog(pending)
+          }
+          requireCondition(log?.status === 'SYNCED', 'The test transaction is still pending. Run replay again.')
+          const copies = await Promise.all([pending.source, pending.target].map((node) => readDirect(pending.id, node, isolation)))
+          requireCondition(JSON.stringify(copies[0]) === JSON.stringify(copies[1]), 'The recovered trip differs from its source.')
+          evidence.push(`Trip #${pending.id} matched on Nodes ${pending.source} and ${pending.target}. Transaction ${pending.txId} is replayed.`)
+          cleanupId = pending.id
+        } else if (isOutage) {
+          const source = centralCase ? partition : 1
+          const target = centralCase ? 1 : partition
+          const health = await taxiApi.getHealth(undefined, source)
+          requireCondition(health.nodeId === source, `Configure the sandbox API for Node ${source}.`)
+          requireCondition(health.nodes[source].ok && !health.nodes[target].ok, `Keep Node ${source} online and take only the database on Node ${target} offline before running.`)
+          const created = await createFixture(partition, isolation, source)
+          const pending: Pending = { id: created.trip.trip_id, txId: created.meta.txId, source, target }
+          if (centralCase) setCentralPending(pending)
+          else setPartitionPending(pending)
+          evidence.push(`Trip #${pending.id} · transaction ${pending.txId}`)
+          requireCondition(created.meta.coordinatorNode === source && created.meta.pendingRecoveryNodes?.includes(target), 'The write did not report the expected pending replica.')
+          await readDirect(pending.id, source, isolation)
+          const log = await findLog(pending)
+          requireCondition(log?.status === 'COMMITTED_LOCAL_PENDING_RECOVERY', 'The source did not log the missed write.')
+          evidence.push(`The write committed on Node ${source} and is pending on Node ${target}. Bring Node ${target} online and run the matching recovery case.`)
+        } else {
+          const health = await taxiApi.getHealth()
+          requireCondition(health.nodeId === 1, 'Point the sandbox default API at Node 1.')
+          requireCondition(health.nodes[1].ok && health.nodes[partition].ok, 'Bring Node 1 and the selected partition online.')
+          if (selected === 'write-write') {
+            const partitionApi = await taxiApi.getHealth(undefined, partition)
+            requireCondition(partitionApi.nodeId === partition, `Configure the sandbox API for Node ${partition}.`)
+          }
+          const fixture = await createFixture(partition, isolation)
+          const id = fixture.trip.trip_id
+          cleanupId = id
+          evidence.push(`Disposable trip #${id}`)
+          requireCondition(!fixture.meta.pendingRecoveryNodes?.length, 'Fixture creation reported a pending replica.')
+
+          if (selected === 'read-write') {
+            const write = taxiApi.updateTripForCase(id, { total_amount: 12 }, isolation)
+            const [written, first, second] = await Promise.allSettled([write, readDirect(id, 1, isolation), readDirect(id, partition, isolation)])
+            requireCondition(written.status === 'fulfilled', written.status === 'rejected' ? errorText(written.reason) : 'Write failed.')
+            evidence.push(`Write ${written.value.meta.txId} · ${written.value.meta.attempts} attempt(s) · ${written.value.meta.durationMs} ms`)
+            for (const result of [first, second]) {
+              requireCondition(result.status === 'fulfilled', result.status === 'rejected' ? errorText(result.reason) : 'Read failed.')
+              requireCondition([10, 12].includes(result.value.total_amount), 'A concurrent read returned an unexpected value.')
+            }
+            evidence.push(`Concurrent read amounts: ${first.status === 'fulfilled' && first.value.total_amount} and ${second.status === 'fulfilled' && second.value.total_amount}.`)
+          } else {
+            const writes = await Promise.allSettled([
+              taxiApi.updateTripForCase(id, { total_amount: 12 }, isolation),
+              taxiApi.updateTripForCase(id, { trip_distance: 3 }, isolation, partition),
+            ])
+            for (const write of writes) {
+              if (write.status === 'fulfilled') evidence.push(`Write ${write.value.meta.txId} · Node ${write.value.meta.coordinatorNode} · ${write.value.meta.attempts} attempt(s) · ${write.value.meta.durationMs} ms`)
+              else if (write.reason instanceof ApiError && write.reason.status === 409) evidence.push('Write returned a concurrency conflict.')
+              else evidence.push(errorText(write.reason))
+            }
+            requireCondition(writes[0]?.status !== 'fulfilled' || writes[0].value.meta.coordinatorNode === 1, 'The first write did not originate at Node 1.')
+            requireCondition(writes[1]?.status !== 'fulfilled' || writes[1].value.meta.coordinatorNode === partition, 'The second write did not originate at the selected partition.')
+            requireCondition(writes.every((write) => write.status === 'fulfilled'), 'Both changes must commit to demonstrate that neither update was lost.')
+          }
+
+          const [central, replica] = await Promise.all([readDirect(id, 1, isolation), readDirect(id, partition, isolation)])
+          requireCondition(JSON.stringify(central) === JSON.stringify(replica), 'The final copies differ.')
+          requireCondition(central.total_amount === 12 && central.trip_distance === (selected === 'write-write' ? 3 : 2), 'The final trip is missing an expected update.')
+          evidence.push(`Both copies match. Amount ${central.total_amount}, distance ${central.trip_distance}.`)
+        }
+      } catch (error) {
+        verdict = 'Fail'
+        evidence.push(errorText(error))
+      } finally {
+        if (cleanupId !== undefined) {
+          try {
+            const deleted = await taxiApi.deleteTrip(cleanupId)
+            requireCondition(!deleted.meta.pendingRecoveryNodes?.length, 'Cleanup is pending on a replica.')
+            evidence.push(`Removed disposable trip #${cleanupId}.`)
+            if (isReplay && centralCase) setCentralPending(undefined)
+            if (isReplay && !centralCase) setPartitionPending(undefined)
+          } catch (error) {
+            verdict = 'Fail'
+            evidence.push(`Cleanup for trip #${cleanupId}: ${errorText(error)}`)
+          }
+        }
+      }
+      return { verdict, evidence }
+    },
+    onSuccess: (result) => {
+      const scenario = cases.find(({ id }) => id === selected)?.label ?? selected
+      setHistory((runs) => [...runs, { ...result, scenario, isolation }])
+    },
+  })
+
+  return <section className="panel activity-panel" aria-labelledby="sandbox-cases-title">
+    <div className="section-heading"><h3 id="sandbox-cases-title">Write, failure, and recovery cases</h3></div>
+    {!sandbox && <p className="empty-state">Run these cases from a local frontend connected to a dedicated test cluster. The cases create test trips and may replay queued writes.</p>}
+    <form className="table-toolbar" onSubmit={(event) => { event.preventDefault(); if (sandbox && !run.isPending) run.mutate() }}>
+      <label>Case <select value={selected} disabled={run.isPending} onChange={(event) => {
+        const next = cases.find(({ id }) => id === event.target.value)
+        if (next) setSelected(next.id)
+      }}>{cases.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}</select></label>
+      <label>Partition <select value={partition} disabled={run.isPending || isReplay} onChange={(event) => setPartition(event.target.value === '3' ? 3 : 2)}>
+        <option value="2">Node 2</option><option value="3">Node 3</option></select></label>
+      <label>Isolation <select value={isolation} disabled={run.isPending} onChange={(event) => {
+        const value = isolationLevels.find((level) => level === event.target.value)
+        if (value) setIsolation(value)
+      }}>{isolationLevels.map((level) => <option key={level}>{level}</option>)}</select></label>
+      <Button type="submit" disabled={!sandbox || run.isPending || ((isOutage && Boolean(recoveryPending)) || (isReplay && !recoveryPending))}>{run.isPending ? 'Running…' : 'Run case'}</Button>
+    </form>
+    {isOutage && <p className="empty-state">{recoveryPending ? `Trip #${recoveryPending.id} is waiting for its recovery case.` : `Take the test database on Node ${centralCase ? 1 : partition} offline before running.`}</p>}
+    {isReplay && <p className="empty-state">{recoveryPending ? `Bring Node ${recoveryPending.target} back online to replay trip #${recoveryPending.id}.` : 'Run the matching outage case in this tab first.'}</p>}
+    {history.length > 0 && <ol className="event-list" aria-label="Case run history" aria-live="polite">
+      {history.map((result, index) => <li key={index}><div>
+        <strong>Run {index + 1} · {result.scenario} · {result.verdict}</strong>
+        <small>{result.isolation}</small>
+        {result.evidence.map((line, step) => <small key={step}>{line}</small>)}
+      </div></li>)}
+    </ol>}
+  </section>
+}

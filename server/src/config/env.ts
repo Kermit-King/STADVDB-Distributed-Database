@@ -4,7 +4,7 @@ dotenv.config();
 
 export type NodeId = 1 | 2 | 3;
 export type FragmentNodeId = 2 | 3;
-export type IsolationLevel = 'READ COMMITTED' | 'REPEATABLE READ';
+export type IsolationLevel = 'READ UNCOMMITTED' | 'READ COMMITTED' | 'REPEATABLE READ' | 'SERIALIZABLE';
 
 function requireString(name: string, fallback?: string): string {
   const value = process.env[name]?.trim() ?? fallback;
@@ -34,11 +34,11 @@ function parseNodeId(): NodeId {
 
 function parseIsolationLevel(): IsolationLevel {
   const raw = (process.env.ISOLATION_LEVEL?.trim() ?? 'REPEATABLE READ').toUpperCase();
-  if (raw === 'READ COMMITTED' || raw === 'REPEATABLE READ') {
+  if (raw === 'READ UNCOMMITTED' || raw === 'READ COMMITTED' || raw === 'REPEATABLE READ' || raw === 'SERIALIZABLE') {
     return raw;
   }
   throw new Error(
-    `Invalid ISOLATION_LEVEL "${raw}". Expected "READ COMMITTED" or "REPEATABLE READ".`,
+    `Invalid ISOLATION_LEVEL "${raw}". Expected READ UNCOMMITTED, READ COMMITTED, REPEATABLE READ, or SERIALIZABLE.`,
   );
 }
 

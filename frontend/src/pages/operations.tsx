@@ -1,4 +1,6 @@
 import { useState } from 'react'
+import { BackendWriteCases } from './backend-write-cases'
+import { ConcurrentReadCase } from './concurrent-read-case'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useSearchParams } from 'react-router'
 import { ActivityList, NodeAvailability, PageHeading } from '@/components/dashboard-ui'
@@ -221,23 +223,31 @@ export function TestLabPage() {
 
   return (
     <div className="inner-page">
-      <PageHeading title="Test Lab" description="Preview how the dashboard displays changes in node availability." />
-      <section className="panel activity-panel" aria-labelledby="scenario-title">
-        <div className="section-heading"><h2 id="scenario-title">Availability previews</h2></div>
-        {cluster.isPending && <p className="empty-state" role="status">Loading current preview…</p>}
-        {cluster.isError && <p className="empty-state" role="alert">Unable to load the current preview.</p>}
-        <ul className="event-list">
-          {scenarios.map((scenario) => <li key={scenario.id}>
-            <div><strong>{scenario.label}</strong><small>{scenario.description}</small></div>
-            <Button variant="outline" disabled={cluster.data?.scenario === scenario.id || mutation.isPending} onClick={() => { setFeedback(''); mutation.mutate(scenario.id) }}>
-              {cluster.data?.scenario === scenario.id ? 'Active preview' : 'Apply preview'}
-            </Button>
-          </li>)}
-        </ul>
+      <PageHeading title="Test Lab" description="Run database test cases and preview node availability." showDemoLabel={demoMode} />
+      <section className="test-lab-group" aria-labelledby="backend-cases-heading">
+        <h2 id="backend-cases-heading">Backend cases</h2>
+        <ConcurrentReadCase />
+        <BackendWriteCases />
       </section>
-      {mutation.isError && <p role="alert" className="form-error">{mutation.error.message}</p>}
-      <div role="status" className={feedback ? 'save-feedback' : 'sr-only'}>{feedback}</div>
-      <Link className="inline-link" to="/">View Overview</Link>
+      <section className="test-lab-group" aria-labelledby="visual-tests-heading">
+        <h2 id="visual-tests-heading">Visual tests</h2>
+        <section className="panel activity-panel" aria-labelledby="scenario-title">
+          <div className="section-heading"><h2 id="scenario-title">Availability previews</h2></div>
+          {cluster.isPending && <p className="empty-state" role="status">Loading current preview…</p>}
+          {cluster.isError && <p className="empty-state" role="alert">Unable to load the current preview.</p>}
+          <ul className="event-list">
+            {scenarios.map((scenario) => <li key={scenario.id}>
+              <div><strong>{scenario.label}</strong><small>{scenario.description}</small></div>
+              <Button variant="outline" disabled={cluster.data?.scenario === scenario.id || mutation.isPending} onClick={() => { setFeedback(''); mutation.mutate(scenario.id) }}>
+                {cluster.data?.scenario === scenario.id ? 'Active preview' : 'Apply preview'}
+              </Button>
+            </li>)}
+          </ul>
+        </section>
+        {mutation.isError && <p role="alert" className="form-error">{mutation.error.message}</p>}
+        <div role="status" className={feedback ? 'save-feedback' : 'sr-only'}>{feedback}</div>
+        {demoMode && <Link className="inline-link" to="/">View Overview</Link>}
+      </section>
     </div>
   )
 }

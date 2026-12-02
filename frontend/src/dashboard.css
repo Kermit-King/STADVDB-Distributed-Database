@@ -57,6 +57,7 @@
 .overview, .inner-page { width: 100%; max-width: 1520px; margin-inline: auto; }
 .overview-metrics-loading { visibility: hidden; }
 .inner-page { display: grid; gap: 19px; align-content: start; }
+.test-lab-group { display: grid; gap: 12px; min-width: 0; }
 .page-heading { display: flex; justify-content: space-between; align-items: flex-start; column-gap: 18px; row-gap: 12px; }
 .page-heading-title { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 11px; }
 .page-heading h1 { margin: 0; font-size: clamp(27px, 2.15vw, 34px); line-height: 1.15; font-weight: 740; letter-spacing: -.04em; }

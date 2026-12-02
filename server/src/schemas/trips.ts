@@ -1,8 +1,10 @@
 import { Type, type Static } from '@sinclair/typebox';
 
 export const IsolationLevelSchema = Type.Union([
+  Type.Literal('READ UNCOMMITTED'),
   Type.Literal('READ COMMITTED'),
   Type.Literal('REPEATABLE READ'),
+  Type.Literal('SERIALIZABLE'),
 ]);
 
 export const TripSchema = Type.Object({

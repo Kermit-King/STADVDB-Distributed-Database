@@ -1,10 +1,12 @@
 import { nodes } from './mock-service'
 import type { Activity, NodeId, NodeStatus, Trip, TripInput } from './mock-service'
 
-export const demoMode = import.meta.env.VITE_DATA_MODE === 'demo'
+export const isolationLevels = ['READ UNCOMMITTED', 'READ COMMITTED', 'REPEATABLE READ', 'SERIALIZABLE'] as const
+export type IsolationLevel = typeof isolationLevels[number]
+export const demoMode = import.meta.env.DEV && import.meta.env.VITE_DATA_MODE === 'demo'
 const base = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '')
 
-class ApiError extends Error {
+export class ApiError extends Error {
   readonly status: number
 
   constructor(message: string, status: number) {
@@ -26,7 +28,7 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
 }
 
 type ApiTrip = Omit<Trip, 'total_amount' | 'trip_distance'> & { total_amount: number; trip_distance: number }
-type TripResult = { trip: ApiTrip; meta: { pendingRecoveryNodes?: number[] } }
+type TripResult = { trip: ApiTrip; meta: { txId: string; coordinatorNode: NodeId; durationMs: number; attempts: number; pendingRecoveryNodes?: number[]; replicatedNodes?: number[] } }
 type RecoveryLogApiRow = {
   logId: number
   transactionId: string
@@ -41,8 +43,8 @@ type TripPage = { trips: Trip[]; hasMore: boolean }
 type TripFilters = { tripId?: number; borough: string; paymentMethod: string; pickupDate: string; limit: number; offset: number }
 type RecoveryLogPage = { sourceNode: NodeId; logs: RecoveryLogApiRow[]; hasMore: boolean }
 
-function getHealth(signal?: AbortSignal) {
-  return request<ClusterHealth>('/health', { signal })
+function getHealth(signal?: AbortSignal, coordinator?: NodeId) {
+  return request<ClusterHealth>(coordinator ? `/api/node${coordinator}/health` : '/health', { signal })
 }
 
 export function toDisplayTrip(trip: ApiTrip): Trip {
@@ -78,6 +80,17 @@ function displayEvent(event: TripEvent): Activity {
 
 export const taxiApi = {
   getHealth,
+  readTripForCase(tripId: number, sourceNode: NodeId, isolationLevel: IsolationLevel, signal?: AbortSignal) {
+    const query = new URLSearchParams({ sourceNode: String(sourceNode), isolationLevel })
+    return request<{ trip: ApiTrip; meta: {
+      txId: string
+      coordinatorNode: NodeId
+      targetNodes: NodeId[]
+      isolationLevel: string
+      durationMs: number
+      attempts: number
+    } }>(`/api/trips/${tripId}?${query}`, { signal })
+  },
   async getEvents(filters: { kind: string; nodeId: string; from: string; to: string; before: string }, signal?: AbortSignal) {
     const query = new URLSearchParams(Object.entries(filters).filter(([, value]) => value !== ''))
     const data = await request<{ servingNode: NodeId; events: TripEvent[]; nextCursor: string | null }>(`/api/events?${query}`, { signal })
@@ -118,13 +131,22 @@ export const taxiApi = {
     const page = await request<{ trips: ApiTrip[]; hasMore: boolean }>(`/api/trips?${query}`, { signal })
     return { trips: page.trips.map(toDisplayTrip), hasMore: page.hasMore }
   },
-  saveTrip(input: TripInput, id?: number) {
+  saveTrip(input: TripInput, id?: number, isolationLevel?: IsolationLevel, coordinator?: NodeId) {
     const { pickup_date, ...fields } = input
-    const body = { ...fields, total_amount: Number(fields.total_amount), trip_distance: Number(fields.trip_distance) }
-    return request<TripResult>(id === undefined ? '/api/trips' : `/api/trips/${id}`, {
+    const body = { ...fields, total_amount: Number(fields.total_amount), trip_distance: Number(fields.trip_distance), isolationLevel }
+    const prefix = coordinator ? `/api/node${coordinator}` : ''
+    return request<TripResult>(id === undefined ? `${prefix}/api/trips` : `${prefix}/api/trips/${id}`, {
       method: id === undefined ? 'POST' : 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(id === undefined ? { ...body, pickup_date } : body),
+    })
+  },
+  updateTripForCase(id: number, patch: { total_amount?: number; trip_distance?: number }, isolationLevel: IsolationLevel, coordinator?: NodeId) {
+    const prefix = coordinator ? `/api/node${coordinator}` : ''
+    return request<TripResult>(`${prefix}/api/trips/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...patch, isolationLevel }),
     })
   },
   deleteTrip(id: number) {
