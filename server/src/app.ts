@@ -4,6 +4,7 @@ import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox';
 import { env } from './config/env.js';
 import { checkAllNodesHealth } from './db/pools.js';
 import { tripsRoutes } from './routes/trips.js';
+import { reportingRoutes } from './routes/reporting.js';
 
 export async function buildApp() {
   const loggerConfig =
@@ -37,6 +38,7 @@ export async function buildApp() {
   });
 
   await app.register(tripsRoutes, { prefix: '/api/trips' });
+  await app.register(reportingRoutes, { prefix: '/api' });
 
   return app;
 }
