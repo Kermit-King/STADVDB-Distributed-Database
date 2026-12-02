@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import type { FastifyBaseLogger } from 'fastify';
+import type { PoolConnection, RowDataPacket } from 'mysql2/promise';
 import { env, type IsolationLevel, type NodeId } from '../config/env.js';
-import { getFragmentNodeForDate, getNodeConnection } from '../db/pools.js';
+import { getNodeConnection } from '../db/pools.js';
 import type { Trip, TxMetadata, UpdateTripBody } from '../schemas/trips.js';
+import { replicateDelete, replicateUpdate } from './replication.js';
 
 export class NotFoundError extends Error {
   constructor(message: string) {
@@ -38,8 +40,31 @@ export interface GlobalDeleteOptions {
   logger: FastifyBaseLogger;
 }
 
+export interface TripRow extends RowDataPacket {
+  trip_id: number;
+  pickup_date: string;
+  pickup_borough: string;
+  payment_method: string;
+  total_amount: string | number;
+  trip_distance: string | number;
+}
+
 /**
- * Helper to detect MySQL retryable concurrency errors:
+ * Normalizes a MySQL row (where DECIMAL columns arrive as strings) into the API Trip shape.
+ */
+export function mapTripRow(row: TripRow): Trip {
+  return {
+    trip_id: row.trip_id,
+    pickup_date: row.pickup_date,
+    pickup_borough: row.pickup_borough,
+    payment_method: row.payment_method,
+    total_amount: Number(row.total_amount),
+    trip_distance: Number(row.trip_distance),
+  };
+}
+
+/**
+ * Detects MySQL retryable concurrency errors:
  * - 1213 (ER_LOCK_DEADLOCK)
  * - 1205 (ER_LOCK_WAIT_TIMEOUT)
  */
@@ -52,15 +77,92 @@ export function isRetryableMysqlError(err: unknown): boolean {
 }
 
 /**
- * TODO (Role 1 — Your Core Implementation):
- * Implement MVCC snapshot read on the target node (defaults to env.nodeId).
- * Steps:
- * 1. Acquire a connection with `getNodeConnection(targetNode)`.
- * 2. Set session `SET SESSION TRANSACTION ISOLATION LEVEL ${isolationLevel}`.
- * 3. Run `BEGIN`, `SELECT ... FROM trips WHERE trip_id = ?`, then `COMMIT`.
- * 4. Normalize DECIMAL fields (`Number(row.total_amount)`, `Number(row.trip_distance)`).
- * 5. Always `conn.release()` in `finally`.
+ * Safely rolls back an open connection without masking the original error.
  */
+export async function safeRollback(
+  conn: PoolConnection | null,
+  logger: FastifyBaseLogger,
+  meta: Record<string, unknown>,
+): Promise<void> {
+  if (!conn) return;
+  try {
+    await conn.rollback();
+  } catch (rollbackErr) {
+    logger.warn({ ...meta, err: rollbackErr }, 'Rollback failed');
+  }
+}
+
+export function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function withConcurrencyRetry<T>(
+  operationName: 'globalUpdate' | 'globalDelete',
+  tripId: number,
+  txId: string,
+  logger: FastifyBaseLogger,
+  fn: (attempt: number) => Promise<T>,
+): Promise<T> {
+  for (let attempt = 1; attempt <= env.maxTxRetries; attempt++) {
+    try {
+      return await fn(attempt);
+    } catch (err) {
+      if (isRetryableMysqlError(err)) {
+        logger.warn(
+          { txId, tripId, attempt, maxRetries: env.maxTxRetries, err },
+          `Retryable concurrency error during ${operationName}`,
+        );
+        if (attempt < env.maxTxRetries) {
+          await sleep(25 * attempt + Math.floor(Math.random() * 25));
+          continue;
+        }
+        throw new ConcurrencyConflictError(
+          `${operationName} on trip ${tripId} failed after ${env.maxTxRetries} attempts due to lock contention (txId=${txId}).`,
+        );
+      }
+      throw err;
+    }
+  }
+
+  throw new ConcurrencyConflictError(
+    `${operationName} on trip ${tripId} exhausted retries (txId=${txId}).`,
+  );
+}
+
+/**
+ * Builds a parameterized SQL SET clause from a partial trip patch.
+ */
+export function buildUpdateClause(patch: Omit<UpdateTripBody, 'isolationLevel'>): {
+  setSql: string;
+  values: Array<string | number>;
+} {
+  const fields: string[] = [];
+  const values: Array<string | number> = [];
+
+  if (patch.pickup_borough !== undefined) {
+    fields.push('pickup_borough = ?');
+    values.push(patch.pickup_borough);
+  }
+  if (patch.payment_method !== undefined) {
+    fields.push('payment_method = ?');
+    values.push(patch.payment_method);
+  }
+  if (patch.total_amount !== undefined) {
+    fields.push('total_amount = ?');
+    values.push(patch.total_amount);
+  }
+  if (patch.trip_distance !== undefined) {
+    fields.push('trip_distance = ?');
+    values.push(patch.trip_distance);
+  }
+
+  return { setSql: fields.join(', '), values };
+}
+
+// ============================================================================
+// MAIN CONCURRENCY LOGIC — IMPLEMENT THE THREE FUNCTIONS BELOW
+// ============================================================================
+
 export async function globalRead(
   options: GlobalReadOptions,
 ): Promise<{ trip: Trip; meta: TxMetadata }> {
@@ -69,60 +171,65 @@ export async function globalRead(
   const targetNode = options.sourceNode ?? env.nodeId;
   const isolationLevel = options.isolationLevel ?? env.isolationLevel;
 
-  options.logger.info({ txId, tripId: options.tripId, targetNode, isolationLevel }, 'globalRead invoked');
+  let conn: PoolConnection | null = null;
 
-  // Keep references used until you replace this stub with your SQL transaction logic
-  void getNodeConnection;
-  void getFragmentNodeForDate;
+  try {
+    conn = await getNodeConnection(targetNode);
 
-  throw new Error(
-    `globalRead not implemented yet (txId=${txId}, elapsed=${Date.now() - start}ms)`,
-  );
+    await conn.query(`SET SESSION TRANSACTION ISOLATION LEVEL ${isolationLevel}`);
+
+    await conn.beginTransaction();
+    const [rows] = await conn.execute<TripRow[]>(
+      'SELECT trip_id, pickup_date, pickup_borough, payment_method, total_amount, trip_distance FROM trips WHERE trip_id = ?',
+      [options.tripId],
+    );
+
+    await conn.commit();
+
+    if (!rows[0]) {
+      throw new NotFoundError(`Trip with ID ${options.tripId} not found on node ${targetNode}`);
+    }
+    
+    return { trip: mapTripRow(rows[0]), meta: { txId, coordinatorNode: env.nodeId, targetNodes: [targetNode], isolationLevel, attempts: 1, durationMs: Date.now() - start } };
+  } catch (err) {
+    await safeRollback(conn, options.logger, { txId, targetNode });
+    throw err;
+  } finally {
+    conn?.release();
+  }
 }
 
-/**
- * TODO (Role 1 — Your Core Implementation):
- * Implement Centralized Strict 2PL update with Node 1-first lock ordering and retries.
- * Steps:
- * 1. Retry loop up to `env.maxTxRetries` when `isRetryableMysqlError(err)` is true.
- * 2. Get connection for Node 1 (`conn1 = await getNodeConnection(1)`).
- * 3. Configure `innodb_lock_wait_timeout = ${env.lockWaitTimeoutSec}` and isolation level, then `BEGIN`.
- * 4. Lock Node 1 row FIRST: `SELECT * FROM trips WHERE trip_id = ? FOR UPDATE`.
- *    - If missing, rollback & throw `NotFoundError`.
- * 5. Determine fragment node via `getFragmentNodeForDate(row.pickup_date)` (2 or 3) and get `connFrag`.
- * 6. Configure timeout + isolation level on `connFrag`, `BEGIN`, then lock fragment row: `SELECT * FROM trips WHERE trip_id = ? FOR UPDATE`.
- * 7. Execute `UPDATE trips SET ... WHERE trip_id = ?` on BOTH `conn1` and `connFrag`.
- * 8. `COMMIT` both, log with `options.logger`, and release both connections in `finally`.
- * 9. On error, `ROLLBACK` both connections safely before retrying or rethrowing.
- */
 export async function globalUpdate(
   options: GlobalUpdateOptions,
 ): Promise<{ trip: Trip; meta: TxMetadata }> {
   const txId = randomUUID();
-  const start = Date.now();
   const isolationLevel = options.isolationLevel ?? env.isolationLevel;
 
-  options.logger.info({ txId, tripId: options.tripId, patch: options.patch, isolationLevel }, 'globalUpdate invoked');
-
-  throw new Error(
-    `globalUpdate not implemented yet (txId=${txId}, elapsed=${Date.now() - start}ms)`,
+  return withConcurrencyRetry('globalUpdate', options.tripId, txId, options.logger, (attempt) =>
+    replicateUpdate({
+      tripId: options.tripId,
+      patch: options.patch,
+      txId,
+      attempt,
+      isolationLevel,
+      logger: options.logger,
+    }),
   );
 }
 
-/**
- * TODO (Role 1 — Your Core Implementation):
- * Implement Centralized Strict 2PL delete with Node 1-first lock ordering and retries.
- */
 export async function globalDelete(
   options: GlobalDeleteOptions,
 ): Promise<{ deletedTripId: number; meta: TxMetadata }> {
   const txId = randomUUID();
-  const start = Date.now();
   const isolationLevel = options.isolationLevel ?? env.isolationLevel;
 
-  options.logger.info({ txId, tripId: options.tripId, isolationLevel }, 'globalDelete invoked');
-
-  throw new Error(
-    `globalDelete not implemented yet (txId=${txId}, elapsed=${Date.now() - start}ms)`,
+  return withConcurrencyRetry('globalDelete', options.tripId, txId, options.logger, (attempt) =>
+    replicateDelete({
+      tripId: options.tripId,
+      txId,
+      attempt,
+      isolationLevel,
+      logger: options.logger,
+    }),
   );
 }
