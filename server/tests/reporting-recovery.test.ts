@@ -1,0 +1,92 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { buildApp } from '../src/app.js';
+import { pools } from '../src/db/pools.js';
+
+const trip = {
+  trip_id: 17, pickup_date: '2026-06-02', pickup_borough: 'Queens',
+  payment_method: 'Cash', total_amount: '10.00', trip_distance: '2.10',
+};
+
+async function withApp(run: (app: Awaited<ReturnType<typeof buildApp>>) => Promise<void>) {
+  const app = await buildApp();
+  try {
+    await run(app);
+  } finally {
+    await app.close();
+  }
+}
+
+afterEach(() => vi.restoreAllMocks());
+
+describe('read fallback', () => {
+  it('uses another node when the preferred node has no matching row', async () => {
+    const connection = (rows: typeof trip[]) => ({
+      query: vi.fn(), beginTransaction: vi.fn(), execute: vi.fn().mockResolvedValue([rows]),
+      commit: vi.fn(), rollback: vi.fn(), release: vi.fn(),
+    });
+    vi.spyOn(pools[3], 'getConnection').mockResolvedValue(connection([]) as never);
+    vi.spyOn(pools[1], 'getConnection').mockRejectedValue(new Error('Node 1 unavailable'));
+    vi.spyOn(pools[2], 'getConnection').mockResolvedValue(connection([trip]) as never);
+    await withApp(async (app) => {
+      const response = await app.inject('/api/trips/17?sourceNode=3');
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toMatchObject({ trip: { trip_id: 17 }, meta: { targetNodes: [3, 1, 2], attempts: 3 } });
+    });
+  });
+
+  it('merges partitions for pagination and returns an error for incomplete coverage', async () => {
+    vi.spyOn(pools[1], 'execute').mockRejectedValue(new Error('Node 1 unavailable'));
+    vi.spyOn(pools[2], 'execute').mockResolvedValue([[{ ...trip, trip_id: 1 }, { ...trip, trip_id: 3 }], []] as never);
+    const late = vi.spyOn(pools[3], 'execute').mockResolvedValue([[{ ...trip, trip_id: 2 }, { ...trip, trip_id: 4 }], []] as never);
+    await withApp(async (app) => {
+      const page = await app.inject('/api/trips?limit=2&offset=1');
+      expect(page.statusCode).toBe(200);
+      expect(page.json()).toMatchObject({ trips: [{ trip_id: 2 }, { trip_id: 3 }], hasMore: true });
+      late.mockRejectedValue(new Error('Node 3 unavailable'));
+      expect((await app.inject('/api/trips')).statusCode).toBe(503);
+      expect((await app.inject('/api/trips?pickupDate=2026-06-02')).statusCode).toBe(200);
+    });
+  });
+});
+
+describe('recovery replay', () => {
+  it('does not reapply a committed destination change when the source status update fails', async () => {
+    const entry = { logId: 123, transactionId: 'test-txn', operation: 'INSERT', payload: trip };
+    let synced = false;
+    let applied = false;
+    let sourceUpdateAttempts = 0;
+    const connection = () => ({
+      query: vi.fn(), beginTransaction: vi.fn(), commit: vi.fn(), rollback: vi.fn(), release: vi.fn(),
+    });
+    const source = {
+      ...connection(),
+      execute: vi.fn(async (sql: string) => {
+        if (sql.includes('FOR UPDATE')) return [synced ? [] : [entry]];
+        if (++sourceUpdateAttempts === 1) throw new Error('Source status update failed');
+        synced = true;
+      }),
+    };
+    let pendingReceipt = false;
+    const target = {
+      ...connection(),
+      commit: vi.fn(() => { applied ||= pendingReceipt; pendingReceipt = false; }),
+      execute: vi.fn(async (sql: string) => {
+        if (sql.startsWith('SELECT LogID')) return [applied ? [entry] : []];
+        if (sql.includes('FROM trips')) return [[]];
+        if (sql.startsWith('INSERT INTO Recovery_Applied')) pendingReceipt = true;
+      }),
+    };
+    vi.spyOn(pools[1], 'getConnection').mockResolvedValue(source as never);
+    vi.spyOn(pools[2], 'getConnection').mockResolvedValue(target as never);
+    await withApp(async (app) => {
+      const request = { method: 'POST', url: '/api/recovery/sync', payload: { sourceNode: 1, targetNode: 2 } } as const;
+      expect((await app.inject(request)).statusCode).toBe(503);
+      expect(applied).toBe(true);
+      expect(synced).toBe(false);
+      const retry = await app.inject(request);
+      expect(retry.statusCode).toBe(200);
+      expect(retry.json()).toMatchObject({ success: true, syncedCount: 1, hasMore: false });
+      expect(target.execute.mock.calls.filter(([sql]) => sql.startsWith('INSERT INTO trips'))).toHaveLength(1);
+    });
+  });
+});

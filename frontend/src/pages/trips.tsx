@@ -10,7 +10,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { countFormat, formatPickupDate, taxiService } from '@/data/mock-service'
 import type { Trip, TripInput } from '@/data/mock-service'
 
-import { demoMode, taxiApi, toDisplayTrip } from '@/data/taxi-api'
+import { demoMode, taxiApi } from '@/data/taxi-api'
 
 const boroughs = ['Bronx', 'Brooklyn', 'EWR', 'Manhattan', 'Queens', 'Staten Island', 'Unknown']
 const paymentMethods = ['Credit Card', 'Cash', 'Flex Fare', 'No Charge', 'Dispute', 'Voided Trip', 'Unknown']
@@ -82,30 +82,35 @@ export function TripsPage() {
   const addButton = useRef<HTMLButtonElement>(null)
   const queryClient = useQueryClient()
   const term = params.get('q') ?? ''
-  const tripId = /^[1-9]\d*$/.test(term) && Number.isSafeInteger(Number(term)) ? Number(term) : null
-  const query = useQuery({
-    queryKey: demoMode ? tripsQueryKey : [...tripsQueryKey, tripId],
-    queryFn: ({ signal }) => demoMode ? taxiService.getTrips() : taxiApi.findTrip(tripId!, signal),
-    enabled: demoMode || tripId !== null,
-    retry: false,
-  })
+  const searchId = term.replace(/[,#]/g, '').trim()
+  const tripId = /^[1-9]\d*$/.test(searchId) && Number.isSafeInteger(Number(searchId)) ? Number(searchId) : undefined
+  const invalidId = !demoMode && Boolean(term.trim()) && tripId === undefined
   const borough = params.get('borough') ?? ''
   const payment = params.get('payment') ?? ''
   const date = params.get('date') ?? ''
   const requestedPage = Number(params.get('page') ?? 1)
+  const livePage = Number.isSafeInteger(requestedPage) ? Math.max(1, Math.min(requestedPage, 100_001)) : 1
+  const filters = { tripId, borough, paymentMethod: payment, pickupDate: date, limit: pageSize, offset: (livePage - 1) * pageSize }
+  const query = useQuery({
+    queryKey: demoMode ? tripsQueryKey : [...tripsQueryKey, filters],
+    queryFn: async ({ signal }) => demoMode
+      ? { trips: await taxiService.getTrips(), hasMore: false }
+      : taxiApi.listTrips(filters, signal),
+    enabled: !invalidId,
+    retry: false,
+  })
   const matches = useMemo(() => {
-    if (!demoMode) return query.data ?? []
+    if (!demoMode) return query.data?.trips ?? []
     const search = term.trim().toLowerCase()
-    const searchId = search.replace(/[,#]/g, '').trim()
-    return (query.data ?? []).filter((trip) =>
+    return (query.data?.trips ?? []).filter((trip) =>
       (!search || (searchId !== '' && String(trip.trip_id).includes(searchId)) || trip.pickup_borough.toLowerCase().includes(search)) &&
       (!borough || trip.pickup_borough === borough) && (!payment || trip.payment_method === payment) &&
       (!date || trip.pickup_date === date))
-  }, [query.data, term, borough, payment, date])
+  }, [query.data, term, searchId, borough, payment, date])
   const pageCount = Math.max(1, Math.ceil(matches.length / pageSize))
-  const page = Number.isSafeInteger(requestedPage) ? Math.max(1, Math.min(requestedPage, pageCount)) : 1
+  const page = demoMode ? Math.min(livePage, pageCount) : livePage
   const start = (page - 1) * pageSize
-  const rows = useMemo(() => matches.slice(start, start + pageSize), [matches, start])
+  const rows = demoMode ? matches.slice(start, start + pageSize) : matches
 
   const mutation = useMutation({
     mutationFn: async ({ action, input }: { action: TripDialog; input?: TripInput }) => {
@@ -119,17 +124,18 @@ export function TripsPage() {
     },
     onSuccess: async (result, { action }) => {
       await queryClient.invalidateQueries({ queryKey: tripsQueryKey })
+      await queryClient.invalidateQueries({ queryKey: ['node-summary'] })
+      await queryClient.invalidateQueries({ queryKey: ['recovery-logs'] })
       setDialog(null)
       if (!demoMode) {
         const pending = result?.meta.pendingRecoveryNodes ?? []
         const message = action.mode === 'delete' ? 'Trip deleted.' : 'Trip saved.'
         setFeedback(pending.length ? `${message} Recovery pending on node ${pending.join(', ')}.` : message)
-        if (action.mode === 'add' && result?.trip) {
-          const trip = toDisplayTrip(result.trip)
-          queryClient.setQueryData([...tripsQueryKey, trip.trip_id], [trip])
-          setParams({ q: String(trip.trip_id) })
+        if (action.mode === 'add' && result?.trip) setParams({ q: String(result.trip.trip_id) })
+        if (action.mode === 'delete' && rows.length === 1) {
+          if (page > 1) updateFilter('page', String(page - 1))
+          else if (tripId !== undefined) updateFilter('q', '')
         }
-        if (action.mode === 'delete') setParams({})
         return
       }
       setFeedback(action.mode === 'delete' ? 'Trip deleted from the demo.' : action.mode === 'add' ? 'Trip added to the demo.' : 'Trip updated in the demo.')
@@ -172,22 +178,13 @@ export function TripsPage() {
 
   return (
     <div className="inner-page">
-      <PageHeading title="Trips" description={demoMode ? "Browse and manage NYC taxi trips." : "Look up an exact trip ID or add a trip."} showDemoLabel={demoMode}>
+      <PageHeading title="Trips" description="Browse and manage NYC taxi trips." showDemoLabel={demoMode}>
         <Button ref={addButton} size="lg" onClick={() => openDialog({ mode: 'add' })}><Plus /> Add trip</Button>
       </PageHeading>
       <div role="status" className={feedback ? 'save-feedback' : 'sr-only'}>{feedback}</div>
       <section className="panel trips-panel" aria-label="Manage trips">
-        {!demoMode && <form className="table-toolbar" onSubmit={(event) => {
-          event.preventDefault()
-          const id = String(new FormData(event.currentTarget).get('tripId')).trim()
-          setParams({ q: id })
-          if (id === term) void query.refetch()
-        }}>
-          <input name="tripId" aria-label="Trip ID" placeholder="Trip ID" inputMode="numeric" pattern="[1-9][0-9]*" required defaultValue={term} key={term} />
-          <Button type="submit" variant="outline">Find trip</Button>
-        </form>}
-        {demoMode && <div className="table-toolbar">
-          <label className="table-search"><Search size={16} aria-hidden="true" /><input aria-label="Search by trip ID or borough" type="search" placeholder="Search by ID or borough" value={term} onChange={(event) => updateFilter('q', event.target.value)} /></label>
+        <div className="table-toolbar">
+          <label className="table-search"><Search size={16} aria-hidden="true" /><input aria-label={demoMode ? 'Search by trip ID or borough' : 'Search by trip ID'} type="search" placeholder={demoMode ? 'Search by ID or borough' : 'Search by trip ID'} value={term} onChange={(event) => updateFilter('q', event.target.value)} /></label>
           <select aria-label="Filter by borough" value={borough} onChange={(event) => updateFilter('borough', event.target.value)}>
             <option value="">All boroughs</option>{boroughs.map((option) => <option key={option}>{option}</option>)}
           </select>
@@ -196,17 +193,17 @@ export function TripsPage() {
           </select>
           <input aria-label="Filter by pickup date" type="date" value={date} onChange={(event) => updateFilter('date', event.target.value)} />
           {(term || borough || payment || date) && <Button variant="ghost" onClick={() => setParams({})}>Clear filters</Button>}
-        </div>}
-        {!demoMode && tripId === null && <p className="empty-state">Enter a valid trip ID to look up a record.</p>}
+        </div>
+        {invalidId && <p className="empty-state">Enter a valid trip ID.</p>}
         {query.isLoading && <p className="empty-state" role="status">Loading trips…</p>}
-        {query.isError && <p className="empty-state" role="alert">{query.error.message} <button className="text-action" onClick={() => void query.refetch()}>Try again</button></p>}
-        {query.isSuccess && (rows.length ? <TripTable rows={rows} onAction={openDialog} /> : <p className="empty-state">No trips match these filters.</p>)}
-        {demoMode && <div className="pagination">
-          <span>{matches.length ? `${start + 1}–${start + rows.length} of ${matches.length} trips` : '0 trips'}</span>
+        {!invalidId && query.isError && <p className="empty-state" role="alert">{query.error.message} <button className="text-action" onClick={() => void query.refetch()}>Try again</button></p>}
+        {!invalidId && query.isSuccess && (rows.length ? <TripTable rows={rows} onAction={openDialog} /> : <p className="empty-state">No trips match these filters.</p>)}
+        {!invalidId && (query.isSuccess || page > 1) && <div className="pagination">
+          <span>{matches.length ? `${start + 1}–${start + rows.length}${demoMode ? ` of ${matches.length}` : ''} trips` : '0 trips'}</span>
           <div>
             <Button variant="outline" size="icon" aria-label="Previous page" disabled={page <= 1} onClick={() => updateFilter('page', String(page - 1))}><ChevronLeft /></Button>
-            <span>Page {page} of {pageCount}</span>
-            <Button variant="outline" size="icon" aria-label="Next page" disabled={page >= pageCount} onClick={() => updateFilter('page', String(page + 1))}><ChevronRight /></Button>
+            <span>Page {page}{demoMode && ` of ${pageCount}`}</span>
+            <Button variant="outline" size="icon" aria-label="Next page" disabled={demoMode ? page >= pageCount : !query.data?.hasMore || page >= 100_001} onClick={() => updateFilter('page', String(page + 1))}><ChevronRight /></Button>
           </div>
         </div>}
       </section>
