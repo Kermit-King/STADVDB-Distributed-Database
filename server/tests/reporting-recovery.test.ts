@@ -80,15 +80,31 @@ describe('recovery replay', () => {
     };
     vi.spyOn(pools[1], 'getConnection').mockResolvedValue(source as never);
     vi.spyOn(pools[2], 'getConnection').mockResolvedValue(target as never);
-    await withApp(async (app) => {
-      const request = { method: 'POST', url: '/api/recovery/sync', payload: { sourceNode: 1, targetNode: 2 } } as const;
-      expect((await app.inject(request)).statusCode).toBe(503);
-      expect(applied).toBe(true);
-      expect(synced).toBe(false);
-      const retry = await app.inject(request);
-      expect(retry.statusCode).toBe(200);
-      expect(retry.json()).toMatchObject({ success: true, syncedCount: 1, hasMore: false });
-      expect(target.execute.mock.calls.filter(([sql]) => sql.startsWith('INSERT INTO trips'))).toHaveLength(1);
-    });
+    const mutableEnv = env as { testLabEnabled: boolean; testLabKey: string };
+    const prevEnabled = mutableEnv.testLabEnabled;
+    const prevKey = mutableEnv.testLabKey;
+    mutableEnv.testLabEnabled = true;
+    mutableEnv.testLabKey = 'test-recovery-key';
+
+    try {
+      await withApp(async (app) => {
+        const request = {
+          method: 'POST',
+          url: '/api/recovery/sync',
+          headers: { 'x-test-lab-key': 'test-recovery-key' },
+          payload: { sourceNode: 1, targetNode: 2 },
+        } as const;
+        expect((await app.inject(request)).statusCode).toBe(503);
+        expect(applied).toBe(true);
+        expect(synced).toBe(false);
+        const retry = await app.inject(request);
+        expect(retry.statusCode).toBe(200);
+        expect(retry.json()).toMatchObject({ success: true, syncedCount: 1, hasMore: false });
+        expect(target.execute.mock.calls.filter(([sql]) => sql.startsWith('INSERT INTO trips'))).toHaveLength(1);
+      });
+    } finally {
+      mutableEnv.testLabEnabled = prevEnabled;
+      mutableEnv.testLabKey = prevKey;
+    }
   });
 });

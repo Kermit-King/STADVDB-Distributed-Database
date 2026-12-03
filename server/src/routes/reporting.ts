@@ -2,6 +2,7 @@ import type { FastifyPluginAsyncTypebox } from '@fastify/type-provider-typebox';
 import { Type } from '@sinclair/typebox';
 import type { RowDataPacket } from 'mysql2';
 import { env, type NodeId } from '../config/env.js';
+import { requireTestLabAuth } from '../config/testLabAuth.js';
 import { getFragmentNodeForDate, pools } from '../db/pools.js';
 import { mapTripRow, type TripRow } from '../services/concurrency.js';
 import { replayRecovery } from '../services/recovery.js';
@@ -141,7 +142,16 @@ export const reportingRoutes: FastifyPluginAsyncTypebox = async (app) => {
   });
 
   const nodeIdSchema = Type.Union([Type.Literal(1), Type.Literal(2), Type.Literal(3)]);
+  app.post('/test-lab/verify', {
+    preHandler: requireTestLabAuth,
+  }, async () => ({
+    enabled: true,
+    authorized: true,
+    nodeId: env.nodeId,
+  }));
+
   app.post('/recovery/sync', {
+    preHandler: requireTestLabAuth,
     schema: { body: Type.Object({ sourceNode: nodeIdSchema, targetNode: nodeIdSchema }) },
   }, async (request, reply) => {
     const { sourceNode, targetNode } = request.body;

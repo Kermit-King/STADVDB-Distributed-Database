@@ -1,4 +1,5 @@
 import type { FastifyPluginAsyncTypebox } from '@fastify/type-provider-typebox';
+import { requireTestLabAuthIfMarked } from '../config/testLabAuth.js';
 import {
   CreateTripBodySchema,
   DeleteTripResponseSchema,
@@ -28,6 +29,7 @@ export const tripsRoutes: FastifyPluginAsyncTypebox = async (app) => {
   app.post(
     '/',
     {
+      preHandler: requireTestLabAuthIfMarked,
       schema: {
         body: CreateTripBodySchema,
         response: {
@@ -106,6 +108,7 @@ export const tripsRoutes: FastifyPluginAsyncTypebox = async (app) => {
   app.patch(
     '/:tripId',
     {
+      preHandler: requireTestLabAuthIfMarked,
       schema: {
         params: TripParamsSchema,
         body: UpdateTripBodySchema,
@@ -158,6 +161,7 @@ export const tripsRoutes: FastifyPluginAsyncTypebox = async (app) => {
   app.delete(
     '/:tripId',
     {
+      preHandler: requireTestLabAuthIfMarked,
       schema: {
         params: TripParamsSchema,
         querystring: ReadTripQuerySchema,

@@ -54,6 +54,9 @@ export const env = {
   lockWaitTimeoutSec: parseIntEnv('LOCK_WAIT_TIMEOUT_SEC', 5),
   maxTxRetries: parseIntEnv('MAX_TX_RETRIES', 3),
 
+  testLabEnabled: process.env.TEST_LAB_ENABLED?.trim().toLowerCase() === 'true',
+  testLabKey: process.env.TEST_LAB_KEY?.trim() ?? '',
+
   db: {
     database: requireString('DB_NAME', 'mco2_db'),
     user: requireString('DB_USER', 'root'),

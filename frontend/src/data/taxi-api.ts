@@ -209,37 +209,54 @@ export const taxiApi = {
     const page = await request<{ trips: ApiTrip[]; hasMore: boolean }>(`/api/trips?${query}`, { signal })
     return { trips: page.trips.map(toDisplayTrip), hasMore: page.hasMore }
   },
-  saveTrip(input: TripInput, id?: number, isolationLevel?: IsolationLevel, coordinator?: NodeId) {
+function testLabHeaders(testLabKey?: string): Record<string, string> {
+  if (!testLabKey) return {}
+  return {
+    'x-test-lab-request': 'true',
+    'x-test-lab-key': testLabKey,
+  }
+}
+
+  saveTrip(input: TripInput, id?: number, isolationLevel?: IsolationLevel, coordinator?: NodeId, testLabKey?: string) {
     const { pickup_date, ...fields } = input
     const body = { ...fields, total_amount: Number(fields.total_amount), trip_distance: Number(fields.trip_distance), isolationLevel }
     const prefix = coordinator ? `/api/node${coordinator}` : ''
     return request<TripResult>(id === undefined ? `${prefix}/api/trips` : `${prefix}/api/trips/${id}`, {
       method: id === undefined ? 'POST' : 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...testLabHeaders(testLabKey) },
       body: JSON.stringify(id === undefined ? { ...body, pickup_date } : body),
     })
   },
-  updateTripForCase(id: number, patch: { total_amount?: number; trip_distance?: number }, isolationLevel: IsolationLevel, coordinator?: NodeId) {
+  updateTripForCase(id: number, patch: { total_amount?: number; trip_distance?: number }, isolationLevel: IsolationLevel, coordinator?: NodeId, testLabKey?: string) {
     const prefix = coordinator ? `/api/node${coordinator}` : ''
     return request<TripResult>(`${prefix}/api/trips/${id}`, {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...testLabHeaders(testLabKey) },
       body: JSON.stringify({ ...patch, isolationLevel }),
     })
   },
-  deleteTrip(id: number) {
-    return request<{ meta: TripResult['meta']; trip?: never }>(`/api/trips/${id}`, { method: 'DELETE' })
+  deleteTrip(id: number, testLabKey?: string) {
+    return request<{ meta: TripResult['meta']; trip?: never }>(`/api/trips/${id}`, {
+      method: 'DELETE',
+      headers: testLabHeaders(testLabKey),
+    })
   },
   getRecoveryLogs(sourceNode: NodeId | undefined, limit: number, offset: number, signal?: AbortSignal) {
     const query = new URLSearchParams({ limit: String(limit), offset: String(offset) })
     if (sourceNode) query.set('sourceNode', String(sourceNode))
     return request<RecoveryLogPage>(`/api/recovery/logs?${query}`, { signal })
   },
-  replayRecovery(sourceNode: NodeId, targetNode: NodeId) {
+  replayRecovery(sourceNode: NodeId, targetNode: NodeId, testLabKey?: string) {
     return request<{ syncedCount: number; hasMore: boolean }>('/api/recovery/sync', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...testLabHeaders(testLabKey) },
       body: JSON.stringify({ sourceNode, targetNode }),
+    })
+  },
+  verifyTestLabKey(testLabKey: string) {
+    return request<{ enabled: boolean; authorized: boolean; nodeId: NodeId }>('/api/test-lab/verify', {
+      method: 'POST',
+      headers: { 'x-test-lab-key': testLabKey },
     })
   },
 }
