@@ -138,6 +138,14 @@ function combineEventFeeds(feeds: EventFeed[], sources: NodeId[], fallback: bool
   }
 }
 
+function testLabHeaders(testLabKey?: string): Record<string, string> {
+  if (!testLabKey) return {}
+  return {
+    'x-test-lab-request': 'true',
+    'x-test-lab-key': testLabKey,
+  }
+}
+
 export const taxiApi = {
   getHealth,
   readTripForCase(tripId: number, sourceNode: NodeId, isolationLevel: IsolationLevel, signal?: AbortSignal) {
@@ -209,14 +217,6 @@ export const taxiApi = {
     const page = await request<{ trips: ApiTrip[]; hasMore: boolean }>(`/api/trips?${query}`, { signal })
     return { trips: page.trips.map(toDisplayTrip), hasMore: page.hasMore }
   },
-function testLabHeaders(testLabKey?: string): Record<string, string> {
-  if (!testLabKey) return {}
-  return {
-    'x-test-lab-request': 'true',
-    'x-test-lab-key': testLabKey,
-  }
-}
-
   saveTrip(input: TripInput, id?: number, isolationLevel?: IsolationLevel, coordinator?: NodeId, testLabKey?: string) {
     const { pickup_date, ...fields } = input
     const body = { ...fields, total_amount: Number(fields.total_amount), trip_distance: Number(fields.trip_distance), isolationLevel }
