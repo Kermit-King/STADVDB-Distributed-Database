@@ -1,0 +1,40 @@
+
+[1m[30m[46m RUN [49m[39m[22m [36mv5.1.2 [39m[90m/root/STADVDB-Distributed-Database/server[39m
+
+[90mstderr[2m | tests/concurrency.test.ts
+[22m[39m◇ injected env (18) from .env
+
+{"level":30,"time":1796366018350,"pid":11975,"hostname":"stadvdb-s40a-07-server0","reqId":"req-1","req":{"method":"GET","url":"/health","host":"localhost:80","remoteAddress":"127.0.0.1"},"msg":"incoming request"}
+{"level":30,"time":1796366018372,"pid":11975,"hostname":"stadvdb-s40a-07-server0","reqId":"req-1","res":{"statusCode":200},"responseTime":18.638056000000006,"msg":"request completed"}
+{"level":30,"time":1796366018373,"pid":11975,"hostname":"stadvdb-s40a-07-server0","reqId":"req-2","req":{"method":"GET","url":"/api/trips/1?sourceNode=1","host":"localhost:80","remoteAddress":"127.0.0.1"},"msg":"incoming request"}
+{"level":30,"time":1796366018374,"pid":11975,"hostname":"stadvdb-s40a-07-server0","reqId":"req-3","req":{"method":"GET","url":"/api/trips/1?sourceNode=2","host":"localhost:80","remoteAddress":"127.0.0.1"},"msg":"incoming request"}
+{"level":30,"time":1796366018395,"pid":11975,"hostname":"stadvdb-s40a-07-server0","reqId":"req-2","res":{"statusCode":200},"responseTime":21.289728000000025,"msg":"request completed"}
+{"level":30,"time":1796366018398,"pid":11975,"hostname":"stadvdb-s40a-07-server0","reqId":"req-3","res":{"statusCode":200},"responseTime":23.869640000000004,"msg":"request completed"}
+{"level":30,"time":1796366018400,"pid":11975,"hostname":"stadvdb-s40a-07-server0","reqId":"req-4","req":{"method":"PATCH","url":"/api/trips/1","host":"localhost:80","remoteAddress":"127.0.0.1"},"msg":"incoming request"}
+{"level":30,"time":1796366018400,"pid":11975,"hostname":"stadvdb-s40a-07-server0","reqId":"req-5","req":{"method":"GET","url":"/api/trips/1?sourceNode=1","host":"localhost:80","remoteAddress":"127.0.0.1"},"msg":"incoming request"}
+{"level":30,"time":1796366018400,"pid":11975,"hostname":"stadvdb-s40a-07-server0","reqId":"req-6","req":{"method":"GET","url":"/api/trips/1?sourceNode=2","host":"localhost:80","remoteAddress":"127.0.0.1"},"msg":"incoming request"}
+{"level":30,"time":1796366018408,"pid":11975,"hostname":"stadvdb-s40a-07-server0","reqId":"req-5","res":{"statusCode":200},"responseTime":8.067307999999969,"msg":"request completed"}
+{"level":30,"time":1796366018412,"pid":11975,"hostname":"stadvdb-s40a-07-server0","reqId":"req-6","res":{"statusCode":200},"responseTime":11.932517000000018,"msg":"request completed"}
+{"level":30,"time":1796366018417,"pid":11975,"hostname":"stadvdb-s40a-07-server0","reqId":"req-4","txId":"0e0de63f-b578-4b04-abb9-651dc0a547ce","tripId":1,"replicatedNodes":[1,2],"pendingRecoveryNodes":[],"isCrossFragment":false,"msg":"Completed replicated UPDATE"}
+{"level":30,"time":1796366018424,"pid":11975,"hostname":"stadvdb-s40a-07-server0","reqId":"req-4","res":{"statusCode":200},"responseTime":24.245597999999973,"msg":"request completed"}
+{"level":30,"time":1796366018424,"pid":11975,"hostname":"stadvdb-s40a-07-server0","reqId":"req-7","req":{"method":"GET","url":"/api/trips/1?sourceNode=1","host":"localhost:80","remoteAddress":"127.0.0.1"},"msg":"incoming request"}
+{"level":30,"time":1796366018425,"pid":11975,"hostname":"stadvdb-s40a-07-server0","reqId":"req-8","req":{"method":"GET","url":"/api/trips/1?sourceNode=2","host":"localhost:80","remoteAddress":"127.0.0.1"},"msg":"incoming request"}
+{"level":30,"time":1796366018428,"pid":11975,"hostname":"stadvdb-s40a-07-server0","reqId":"req-7","res":{"statusCode":200},"responseTime":3.7847710000000347,"msg":"request completed"}
+{"level":30,"time":1796366018429,"pid":11975,"hostname":"stadvdb-s40a-07-server0","reqId":"req-8","res":{"statusCode":200},"responseTime":4.620303000000035,"msg":"request completed"}
+{"level":30,"time":1796366018430,"pid":11975,"hostname":"stadvdb-s40a-07-server0","reqId":"req-9","req":{"method":"PATCH","url":"/api/trips/1","host":"localhost:80","remoteAddress":"127.0.0.1"},"msg":"incoming request"}
+{"level":30,"time":1796366018431,"pid":11975,"hostname":"stadvdb-s40a-07-server0","reqId":"req-a","req":{"method":"PATCH","url":"/api/trips/1","host":"localhost:80","remoteAddress":"127.0.0.1"},"msg":"incoming request"}
+{"level":30,"time":1796366018440,"pid":11975,"hostname":"stadvdb-s40a-07-server0","reqId":"req-a","txId":"36475dc3-393e-437f-8b02-5452df2fe986","tripId":1,"replicatedNodes":[1,2],"pendingRecoveryNodes":[],"isCrossFragment":false,"msg":"Completed replicated UPDATE"}
+{"level":30,"time":1796366018444,"pid":11975,"hostname":"stadvdb-s40a-07-server0","reqId":"req-a","res":{"statusCode":200},"responseTime":12.967040999999995,"msg":"request completed"}
+{"level":30,"time":1796366018447,"pid":11975,"hostname":"stadvdb-s40a-07-server0","reqId":"req-9","txId":"45c5fa8f-9651-4f59-b13d-7a9cbed058e5","tripId":1,"replicatedNodes":[1,2],"pendingRecoveryNodes":[],"isCrossFragment":false,"msg":"Completed replicated UPDATE"}
+{"level":30,"time":1796366018451,"pid":11975,"hostname":"stadvdb-s40a-07-server0","reqId":"req-9","res":{"statusCode":200},"responseTime":20.67924800000003,"msg":"request completed"}
+{"level":30,"time":1796366018452,"pid":11975,"hostname":"stadvdb-s40a-07-server0","reqId":"req-b","req":{"method":"GET","url":"/api/trips/1?sourceNode=1","host":"localhost:80","remoteAddress":"127.0.0.1"},"msg":"incoming request"}
+{"level":30,"time":1796366018452,"pid":11975,"hostname":"stadvdb-s40a-07-server0","reqId":"req-c","req":{"method":"GET","url":"/api/trips/1?sourceNode=2","host":"localhost:80","remoteAddress":"127.0.0.1"},"msg":"incoming request"}
+{"level":30,"time":1796366018458,"pid":11975,"hostname":"stadvdb-s40a-07-server0","reqId":"req-b","res":{"statusCode":200},"responseTime":5.564061000000038,"msg":"request completed"}
+{"level":30,"time":1796366018459,"pid":11975,"hostname":"stadvdb-s40a-07-server0","reqId":"req-c","res":{"statusCode":200},"responseTime":6.4587340000000495,"msg":"request completed"}
+ [32m✓[39m tests/concurrency.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 229[2mms[22m[39m
+
+[2m Test Files [22m [1m[32m1 passed[39m[22m[90m (1)[39m
+[2m      Tests [22m [1m[32m4 passed[39m[22m[90m (4)[39m
+[2m   Start at [22m 06:33:37
+[2m   Duration [22m 565ms[2m (tests 50%, import 43%, transform 7%, worker 1%)[22m
+
