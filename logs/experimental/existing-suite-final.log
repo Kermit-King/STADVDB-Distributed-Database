@@ -1,0 +1,363 @@
+
+ RUN  v5.1.2 C:/Users/Carlo Gabriel Barreo/OneDrive/Documents/1st Term - 3rd Year/STADVDB/STADVDB-Distributed-Database/server
+
+[2026-12-04 16:02:44.048 +0800] [32mINFO[39m (4348): [36mincoming request[39m
+    [35mreqId[39m: "req-1"
+    [35mreq[39m: {
+      "method": "POST",
+      "url": "/api/trips",
+      "host": "localhost:80",
+      "remoteAddress": "127.0.0.1"
+    }
+[2026-12-04 16:02:44.053 +0800] [32mINFO[39m (4348): [36mbody/pickup_date must match pattern "^\d{4}-\d{2}-\d{2}$"[39m
+    [35mreqId[39m: "req-1"
+    [35mres[39m: {
+      "statusCode": 400
+    }
+    err: {
+      "type": "Error",
+      "message": "body/pickup_date must match pattern \"^\\d{4}-\\d{2}-\\d{2}$\"",
+      "stack":
+          Error: body/pickup_date must match pattern "^\d{4}-\d{2}-\d{2}$"
+              at defaultSchemaErrorFormatter (C:\Users\Carlo Gabriel Barreo\OneDrive\Documents\1st Term - 3rd Year\STADVDB\STADVDB-Distributed-Database\server\node_modules\fastify\lib\context.js:92:10)
+              at wrapValidationError (C:\Users\Carlo Gabriel Barreo\OneDrive\Documents\1st Term - 3rd Year\STADVDB\STADVDB-Distributed-Database\server\node_modules\fastify\lib\validation.js:505:17)
+              at validate (C:\Users\Carlo Gabriel Barreo\OneDrive\Documents\1st Term - 3rd Year\STADVDB\STADVDB-Distributed-Database\server\node_modules\fastify\lib\validation.js:423:16)
+              at preValidationCallback (C:\Users\Carlo Gabriel Barreo\OneDrive\Documents\1st Term - 3rd Year\STADVDB\STADVDB-Distributed-Database\server\node_modules\fastify\lib\handle-request.js:115:25)
+              at handler (C:\Users\Carlo Gabriel Barreo\OneDrive\Documents\1st Term - 3rd Year\STADVDB\STADVDB-Distributed-Database\server\node_modules\fastify\lib\handle-request.js:99:7)
+              at onDone (C:\Users\Carlo Gabriel Barreo\OneDrive\Documents\1st Term - 3rd Year\STADVDB\STADVDB-Distributed-Database\server\node_modules\fastify\lib\content-type-parser.js:247:5)
+              at AsyncResource.runInAsyncScope (node:async_hooks:214:14)
+              at done (C:\Users\Carlo Gabriel Barreo\OneDrive\Documents\1st Term - 3rd Year\STADVDB\STADVDB-Distributed-Database\server\node_modules\fastify\lib\content-type-parser.js:211:14)
+              at Parser.defaultJsonParser [as fn] (C:\Users\Carlo Gabriel Barreo\OneDrive\Documents\1st Term - 3rd Year\STADVDB\STADVDB-Distributed-Database\server\node_modules\fastify\lib\content-type-parser.js:350:7)
+              at Request.onEnd (C:\Users\Carlo Gabriel Barreo\OneDrive\Documents\1st Term - 3rd Year\STADVDB\STADVDB-Distributed-Database\server\node_modules\fastify\lib\content-type-parser.js:328:23)
+      "statusCode": 400,
+      "code": "FST_ERR_VALIDATION",
+      "validation": [
+        {
+          "instancePath": "/pickup_date",
+          "schemaPath": "#/properties/pickup_date/pattern",
+          "keyword": "pattern",
+          "params": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "message": "must match pattern \"^\\d{4}-\\d{2}-\\d{2}$\""
+        }
+      ],
+      "validationContext": "body"
+    }
+[2026-12-04 16:02:44.058 +0800] [32mINFO[39m (4348): [36mrequest completed[39m
+    [35mreqId[39m: "req-1"
+    [35mres[39m: {
+      "statusCode": 400
+    }
+    [35mresponseTime[39m: 9.338199999999915
+[2026-12-04 16:02:47.132 +0800] [32mINFO[39m (7756): [36mincoming request[39m
+    [35mreqId[39m: "req-1"
+    [35mreq[39m: {
+      "method": "GET",
+      "url": "/api/trips/17?sourceNode=3",
+      "host": "localhost:80",
+      "remoteAddress": "127.0.0.1"
+    }
+[2026-12-04 16:02:47.136 +0800] [33mWARN[39m (7756): [36mTrip read failed on node[39m
+    [35mreqId[39m: "req-1"
+    [35mtxId[39m: "e2c2636e-cbd2-4ca9-a780-6b831d20ba4e"
+    [35mtargetNode[39m: 1
+    err: {
+      "type": "Error",
+      "message": "Node 1 unavailable",
+      "stack":
+          Error: Node 1 unavailable
+              at C:/Users/Carlo Gabriel Barreo/OneDrive/Documents/1st Term - 3rd Year/STADVDB/STADVDB-Distributed-Database/server/tests/reporting-recovery.test.ts:30:59
+              at file:///C:/Users/Carlo%20Gabriel%20Barreo/OneDrive/Documents/1st%20Term%20-%203rd%20Year/STADVDB/STADVDB-Distributed-Database/server/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:1695:35
+              at file:///C:/Users/Carlo%20Gabriel%20Barreo/OneDrive/Documents/1st%20Term%20-%203rd%20Year/STADVDB/STADVDB-Distributed-Database/server/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:2864:26
+              at file:///C:/Users/Carlo%20Gabriel%20Barreo/OneDrive/Documents/1st%20Term%20-%203rd%20Year/STADVDB/STADVDB-Distributed-Database/server/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:3402:20
+              at new Promise (<anonymous>)
+              at runWithCancel (file:///C:/Users/Carlo%20Gabriel%20Barreo/OneDrive/Documents/1st%20Term%20-%203rd%20Year/STADVDB/STADVDB-Distributed-Database/server/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:3397:10)
+              at file:///C:/Users/Carlo%20Gabriel%20Barreo/OneDrive/Documents/1st%20Term%20-%203rd%20Year/STADVDB/STADVDB-Distributed-Database/server/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:3381:20
+              at new Promise (<anonymous>)
+              at runWithTimeout (file:///C:/Users/Carlo%20Gabriel%20Barreo/OneDrive/Documents/1st%20Term%20-%203rd%20Year/STADVDB/STADVDB-Distributed-Database/server/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:3339:10)
+              at file:///C:/Users/Carlo%20Gabriel%20Barreo/OneDrive/Documents/1st%20Term%20-%203rd%20Year/STADVDB/STADVDB-Distributed-Database/server/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:3989:64
+    }
+[2026-12-04 16:02:47.158 +0800] [32mINFO[39m (7756): [36mrequest completed[39m
+    [35mreqId[39m: "req-1"
+    [35mres[39m: {
+      "statusCode": 200
+    }
+    [35mresponseTime[39m: 26.20180000000005
+[2026-12-04 16:02:48.672 +0800] [32mINFO[39m (23308): [36mincoming request[39m
+    [35mreqId[39m: "req-1"
+    [35mreq[39m: {
+      "method": "GET",
+      "url": "/health",
+      "host": "localhost:80",
+      "remoteAddress": "127.0.0.1"
+    }
+[2026-12-04 16:02:48.814 +0800] [32mINFO[39m (23308): [36mrequest completed[39m
+    [35mreqId[39m: "req-1"
+    [35mres[39m: {
+      "statusCode": 200
+    }
+    [35mresponseTime[39m: 141.2414000000001
+[2026-12-04 16:02:48.816 +0800] [32mINFO[39m (23308): [36mincoming request[39m
+    [35mreqId[39m: "req-2"
+    [35mreq[39m: {
+      "method": "GET",
+      "url": "/api/trips/1?sourceNode=1",
+      "host": "localhost:80",
+      "remoteAddress": "127.0.0.1"
+    }
+[2026-12-04 16:02:48.818 +0800] [32mINFO[39m (23308): [36mincoming request[39m
+    [35mreqId[39m: "req-3"
+    [35mreq[39m: {
+      "method": "GET",
+      "url": "/api/trips/1?sourceNode=2",
+      "host": "localhost:80",
+      "remoteAddress": "127.0.0.1"
+    }
+[2026-12-04 16:02:48.894 +0800] [32mINFO[39m (23308): [36mrequest completed[39m
+    [35mreqId[39m: "req-2"
+    [35mres[39m: {
+      "statusCode": 200
+    }
+    [35mresponseTime[39m: 77.58580000000006
+[2026-12-04 16:02:48.920 +0800] [32mINFO[39m (23308): [36mrequest completed[39m
+    [35mreqId[39m: "req-3"
+    [35mres[39m: {
+      "statusCode": 200
+    }
+    [35mresponseTime[39m: 102.66439999999989
+[2026-12-04 16:02:48.922 +0800] [32mINFO[39m (23308): [36mincoming request[39m
+    [35mreqId[39m: "req-4"
+    [35mreq[39m: {
+      "method": "PATCH",
+      "url": "/api/trips/1",
+      "host": "localhost:80",
+      "remoteAddress": "127.0.0.1"
+    }
+[2026-12-04 16:02:48.923 +0800] [32mINFO[39m (23308): [36mincoming request[39m
+    [35mreqId[39m: "req-5"
+    [35mreq[39m: {
+      "method": "GET",
+      "url": "/api/trips/1?sourceNode=1",
+      "host": "localhost:80",
+      "remoteAddress": "127.0.0.1"
+    }
+[2026-12-04 16:02:48.923 +0800] [32mINFO[39m (23308): [36mincoming request[39m
+    [35mreqId[39m: "req-6"
+    [35mreq[39m: {
+      "method": "GET",
+      "url": "/api/trips/1?sourceNode=2",
+      "host": "localhost:80",
+      "remoteAddress": "127.0.0.1"
+    }
+[2026-12-04 16:02:48.974 +0800] [32mINFO[39m (23308): [36mrequest completed[39m
+    [35mreqId[39m: "req-5"
+    [35mres[39m: {
+      "statusCode": 200
+    }
+    [35mresponseTime[39m: 51.35440000000017
+[2026-12-04 16:02:49.003 +0800] [32mINFO[39m (23308): [36mrequest completed[39m
+    [35mreqId[39m: "req-6"
+    [35mres[39m: {
+      "statusCode": 200
+    }
+    [35mresponseTime[39m: 79.5677999999998
+[2026-12-04 16:02:49.072 +0800] [32mINFO[39m (23308): [36mCompleted replicated UPDATE[39m
+    [35mreqId[39m: "req-4"
+    [35mtxId[39m: "5ccd5ef9-2727-4904-b1fb-9d5c773e02e2"
+    [35mtripId[39m: 1
+    [35mreplicatedNodes[39m: [
+      1,
+      2
+    ]
+    [35mpendingRecoveryNodes[39m: []
+    [35misCrossFragment[39m: false
+[2026-12-04 16:02:49.099 +0800] [32mINFO[39m (23308): [36mrequest completed[39m
+    [35mreqId[39m: "req-4"
+    [35mres[39m: {
+      "statusCode": 200
+    }
+    [35mresponseTime[39m: 176.56100000000015
+[2026-12-04 16:02:49.100 +0800] [32mINFO[39m (23308): [36mincoming request[39m
+    [35mreqId[39m: "req-7"
+    [35mreq[39m: {
+      "method": "GET",
+      "url": "/api/trips/1?sourceNode=1",
+      "host": "localhost:80",
+      "remoteAddress": "127.0.0.1"
+    }
+[2026-12-04 16:02:49.100 +0800] [32mINFO[39m (23308): [36mincoming request[39m
+    [35mreqId[39m: "req-8"
+    [35mreq[39m: {
+      "method": "GET",
+      "url": "/api/trips/1?sourceNode=2",
+      "host": "localhost:80",
+      "remoteAddress": "127.0.0.1"
+    }
+[2026-12-04 16:02:49.145 +0800] [32mINFO[39m (23308): [36mrequest completed[39m
+    [35mreqId[39m: "req-8"
+    [35mres[39m: {
+      "statusCode": 200
+    }
+    [35mresponseTime[39m: 45.04150000000004
+[2026-12-04 16:02:49.147 +0800] [32mINFO[39m (23308): [36mrequest completed[39m
+    [35mreqId[39m: "req-7"
+    [35mres[39m: {
+      "statusCode": 200
+    }
+    [35mresponseTime[39m: 47.2650000000001
+[2026-12-04 16:02:49.148 +0800] [32mINFO[39m (23308): [36mincoming request[39m
+    [35mreqId[39m: "req-9"
+    [35mreq[39m: {
+      "method": "PATCH",
+      "url": "/api/trips/1",
+      "host": "localhost:80",
+      "remoteAddress": "127.0.0.1"
+    }
+[2026-12-04 16:02:49.149 +0800] [32mINFO[39m (23308): [36mincoming request[39m
+    [35mreqId[39m: "req-a"
+    [35mreq[39m: {
+      "method": "PATCH",
+      "url": "/api/trips/1",
+      "host": "localhost:80",
+      "remoteAddress": "127.0.0.1"
+    }
+[2026-12-04 16:02:49.252 +0800] [32mINFO[39m (23308): [36mCompleted replicated UPDATE[39m
+    [35mreqId[39m: "req-9"
+    [35mtxId[39m: "88db38a4-9109-4cd0-a32f-7270e3e11344"
+    [35mtripId[39m: 1
+    [35mreplicatedNodes[39m: [
+      1,
+      2
+    ]
+    [35mpendingRecoveryNodes[39m: []
+    [35misCrossFragment[39m: false
+[2026-12-04 16:02:49.265 +0800] [32mINFO[39m (23308): [36mrequest completed[39m
+    [35mreqId[39m: "req-9"
+    [35mres[39m: {
+      "statusCode": 200
+    }
+    [35mresponseTime[39m: 116.35899999999992
+[2026-12-04 16:02:49.317 +0800] [32mINFO[39m (23308): [36mCompleted replicated UPDATE[39m
+    [35mreqId[39m: "req-a"
+    [35mtxId[39m: "977f9265-4f00-43ca-b114-682bd00cbce5"
+    [35mtripId[39m: 1
+    [35mreplicatedNodes[39m: [
+      1,
+      2
+    ]
+    [35mpendingRecoveryNodes[39m: []
+    [35misCrossFragment[39m: false
+[2026-12-04 16:02:49.339 +0800] [32mINFO[39m (23308): [36mrequest completed[39m
+    [35mreqId[39m: "req-a"
+    [35mres[39m: {
+      "statusCode": 200
+    }
+    [35mresponseTime[39m: 190.30880000000002
+[2026-12-04 16:02:49.341 +0800] [32mINFO[39m (23308): [36mincoming request[39m
+    [35mreqId[39m: "req-b"
+    [35mreq[39m: {
+      "method": "GET",
+      "url": "/api/trips/1?sourceNode=1",
+      "host": "localhost:80",
+      "remoteAddress": "127.0.0.1"
+    }
+[2026-12-04 16:02:49.341 +0800] [32mINFO[39m (23308): [36mincoming request[39m
+    [35mreqId[39m: "req-c"
+    [35mreq[39m: {
+      "method": "GET",
+      "url": "/api/trips/1?sourceNode=2",
+      "host": "localhost:80",
+      "remoteAddress": "127.0.0.1"
+    }
+[2026-12-04 16:02:49.382 +0800] [32mINFO[39m (23308): [36mrequest completed[39m
+    [35mreqId[39m: "req-c"
+    [35mres[39m: {
+      "statusCode": 200
+    }
+    [35mresponseTime[39m: 40.26469999999995
+[2026-12-04 16:02:49.398 +0800] [32mINFO[39m (23308): [36mrequest completed[39m
+    [35mreqId[39m: "req-b"
+    [35mres[39m: {
+      "statusCode": 200
+    }
+    [35mresponseTime[39m: 56.76689999999985
+[2026-12-04 16:02:51.404 +0800] [32mINFO[39m (28096): [36mincoming request[39m
+    [35mreqId[39m: "req-1"
+    [35mreq[39m: {
+      "method": "POST",
+      "url": "/api/recovery/sync",
+      "host": "localhost:80",
+      "remoteAddress": "127.0.0.1"
+    }
+[2026-12-04 16:02:51.411 +0800] [32mINFO[39m (28096): [36mrequest completed[39m
+    [35mreqId[39m: "req-1"
+    [35mres[39m: {
+      "statusCode": 403
+    }
+    [35mresponseTime[39m: 6.399700000000053
+[2026-12-04 16:02:51.412 +0800] [32mINFO[39m (28096): [36mincoming request[39m
+    [35mreqId[39m: "req-2"
+    [35mreq[39m: {
+      "method": "POST",
+      "url": "/api/test-lab/verify",
+      "host": "localhost:80",
+      "remoteAddress": "127.0.0.1"
+    }
+[2026-12-04 16:02:51.412 +0800] [32mINFO[39m (28096): [36mrequest completed[39m
+    [35mreqId[39m: "req-2"
+    [35mres[39m: {
+      "statusCode": 403
+    }
+    [35mresponseTime[39m: 0.31340000000000146
+[2026-12-04 16:02:51.459 +0800] [32mINFO[39m (28096): [36mincoming request[39m
+    [35mreqId[39m: "req-1"
+    [35mreq[39m: {
+      "method": "POST",
+      "url": "/api/test-lab/verify",
+      "host": "localhost:80",
+      "remoteAddress": "127.0.0.1"
+    }
+[2026-12-04 16:02:51.459 +0800] [32mINFO[39m (28096): [36mrequest completed[39m
+    [35mreqId[39m: "req-1"
+    [35mres[39m: {
+      "statusCode": 403
+    }
+    [35mresponseTime[39m: 0.4341999999999189
+[2026-12-04 16:02:51.460 +0800] [32mINFO[39m (28096): [36mincoming request[39m
+    [35mreqId[39m: "req-2"
+    [35mreq[39m: {
+      "method": "DELETE",
+      "url": "/api/trips/1",
+      "host": "localhost:80",
+      "remoteAddress": "127.0.0.1"
+    }
+[2026-12-04 16:02:51.533 +0800] [32mINFO[39m (28096): [36mrequest completed[39m
+    [35mreqId[39m: "req-2"
+    [35mres[39m: {
+      "statusCode": 403
+    }
+    [35mresponseTime[39m: 73.68010000000004
+[2026-12-04 16:02:51.534 +0800] [32mINFO[39m (28096): [36mincoming request[39m
+    [35mreqId[39m: "req-3"
+    [35mreq[39m: {
+      "method": "POST",
+      "url": "/api/test-lab/verify",
+      "host": "localhost:80",
+      "remoteAddress": "127.0.0.1"
+    }
+[2026-12-04 16:02:51.535 +0800] [32mINFO[39m (28096): [36mrequest completed[39m
+    [35mreqId[39m: "req-3"
+    [35mres[39m: {
+      "statusCode": 200
+    }
+    [35mresponseTime[39m: 0.5389000000000124
+
+ Test Files  6 passed | 3 skipped (9)
+      Tests  34 passed | 120 skipped (154)
+   Start at  16:02:42
+   Duration  9.37s (import 56%, tests 38%, transform 5%, worker 1%)
+
+    Isolate  9 workers spawned · ~207ms startup each (spawn + environment, per file)
+             at least ~1.66s faster with isolate: false — reuses workers across files instead of one per file
+
