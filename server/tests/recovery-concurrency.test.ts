@@ -4,7 +4,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { PoolConnection } from 'mysql2/promise';
 import { afterAll, beforeAll, describe, it } from 'vitest';
-import type { NodeId } from '../src/config/env.js';
+import type { IsolationLevel, NodeId } from '../src/config/env.js';
 import { closeAllPools } from '../src/db/pools.js';
 import {
   caseRecord, cleanup, connect, consistent, copies, delay, emit, enabled, endpoints,
@@ -15,7 +15,7 @@ import { assertWrite } from './experiments/evidence.js';
 
 const execFileAsync = promisify(execFile);
 const runRecoveryConcurrency = enabled && process.env.RUN_RECOVERY_CONCURRENCY === '1';
-const isolation = 'READ COMMITTED' as const;
+const isolation: IsolationLevel = (process.env.EXPERIMENT_ISOLATION as IsolationLevel | undefined) ?? 'READ COMMITTED';
 const defaultSshHost = process.env.SSH_HOST ?? new URL(endpoints[1]).hostname;
 const sshPorts: Record<NodeId, string> = {
   1: process.env.NODE1_SSH_PORT ?? '20214',

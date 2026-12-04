@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { performance } from 'node:perf_hooks';
 import type { PoolConnection } from 'mysql2/promise';
 import { afterAll, beforeAll, describe, it } from 'vitest';
+import type { IsolationLevel } from '../src/config/env.js';
 import { closeAllPools } from '../src/db/pools.js';
 import {
   caseRecord, cleanup, consistent, emit, enabled, fixture, gate, preflight,
@@ -10,7 +11,7 @@ import {
 } from './experiments/harness.js';
 import { assertDirectRead, assertWrite, classifyRead, type HttpEvidence } from './experiments/evidence.js';
 
-const isolation = 'READ COMMITTED' as const;
+const isolation: IsolationLevel = (process.env.EXPERIMENT_ISOLATION as IsolationLevel | undefined) ?? 'READ COMMITTED';
 const hasWriteKey = Boolean(process.env.TEST_LAB_KEY);
 describe.skipIf(!enabled)('Independent HTTP coordinators (application experiments)', () => {
   beforeAll(async () => {
