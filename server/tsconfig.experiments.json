@@ -1,5 +1,5 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": { "rootDir": ".", "noEmit": true },
-  "include": ["src/**/*.ts", "tests/experiments/**/*.ts", "tests/experiment-evidence.test.ts", "tests/distributed-concurrency.test.ts", "tests/isolation.test.ts", "tests/throughput.test.ts"]
+  "include": ["src/**/*.ts", "tests/experiments/**/*.ts", "tests/experiment-evidence.test.ts", "tests/distributed-concurrency.test.ts", "tests/isolation.test.ts", "tests/throughput.test.ts", "tests/recovery-concurrency.test.ts"]
 }

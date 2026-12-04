@@ -31,6 +31,12 @@ $env:BENCH_WARMUP_PER_CLIENT = '10'
 npm.cmd --prefix server test -- tests/throughput.test.ts --maxWorkers=1 --bail=1 2>&1 |
   Tee-Object -FilePath "logs/throughput-$((Get-Date).ToString('yyyyMMdd-HHmmss')).log"
 
+# P3: supplementary recovery-concurrency experiments (R5-R8); requires BatchMode SSH
+# access to stop/start only the MySQL service on each node (NODE1/2/3_SSH_PORT, SSH_HOST)
+$env:RUN_RECOVERY_CONCURRENCY = '1'
+npm.cmd --prefix server test -- tests/recovery-concurrency.test.ts --maxWorkers=1 --bail=1 2>&1 |
+  Tee-Object -FilePath "logs/recovery-concurrency-$((Get-Date).ToString('yyyyMMdd-HHmmss')).log"
+
 # Rebuild factual results tables and the raw-evidence line index
 node --import tsx server/tests/experiments/summarize.ts
 
@@ -40,6 +46,7 @@ node --import tsx server/tests/experiments/audit-cleanup.ts
 # Local validation; disable live experimental suites before the existing suite
 Remove-Item Env:RUN_EXPERIMENTS -ErrorAction SilentlyContinue
 Remove-Item Env:RUN_THROUGHPUT -ErrorAction SilentlyContinue
+Remove-Item Env:RUN_RECOVERY_CONCURRENCY -ErrorAction SilentlyContinue
 node server/node_modules/typescript/bin/tsc -p server/tsconfig.experiments.json
 # Runs the full existing suite and restores the trip-1 borough it changes
 node --import tsx server/tests/experiments/verify-existing.ts

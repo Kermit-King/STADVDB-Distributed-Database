@@ -62,7 +62,7 @@ export async function http(coordinator: NodeId, path: string, method = 'GET', bo
   try {
     const response = await fetch(endpoints[coordinator] + path, {
       method, signal: AbortSignal.timeout(20000),
-      headers: { 'content-type': 'application/json', ...(method !== 'GET' ? {
+      headers: { ...(body ? { 'content-type': 'application/json' } : {}), ...(method !== 'GET' ? {
         'x-test-lab-request': 'true', 'x-test-lab-key': process.env.TEST_LAB_KEY ?? '',
       } : {}) },
       ...(body ? { body: JSON.stringify(body) } : {}),
@@ -113,7 +113,7 @@ export async function preflight(requireHttp: boolean, requireWrites = requireHtt
     assert.ok(Object.values(health.body.nodes).every((n: any) => n.ok));
     if (requireWrites) {
       assert.ok(process.env.TEST_LAB_KEY, 'Set TEST_LAB_KEY locally to authorize protected fixture writes');
-      const auth = await http(node, '/api/test-lab/verify', 'POST');
+      const auth = await http(node, '/api/test-lab/verify', 'POST', {});
       assert.equal(auth.status, 200, 'Test Lab authorization unavailable');
       assert.equal(auth.body.authorized, true);
     }

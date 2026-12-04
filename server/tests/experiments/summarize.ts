@@ -24,6 +24,7 @@ const table = (headers: string[], rows: any[][]) => [
 const distributed = cases.filter(r => r.suite === 'distributed');
 const isolation = cases.filter(r => r.suite === 'isolation');
 const throughput = cases.filter(r => r.suite === 'throughput');
+const recoveryConcurrency = cases.filter(r => r.suite === 'recovery-concurrency');
 const batchFile = (suite: string, minimum: number) => {
   const counts = new Map<string, number>();
   for (const r of cases.filter(r => r.suite === suite)) {
@@ -77,13 +78,20 @@ const text = [
   ])) : 'No completed throughput measurements. No isolation level can be ranked by throughput from these logs.', '',
   '## Blocked execution and retained fixtures', '',
   table(['Suite / event', 'Reason / code', 'Verdict', 'Evidence'], blocked.map(r => [r.suite ?? r.event, r.reason ?? r.code, r.verdict, r.reference])), '',
+  '## Supplementary recovery-concurrency experiments (R5-R8)', '',
+  recoveryConcurrency.length ? table(['Case', 'Run', 'Pair', 'Outage node', 'Lock wait observed', 'Outcome / note', 'Verdict', 'Evidence'], recoveryConcurrency.map(r => [
+    r.caseId, r.run, `1–${r.fragment}`, r.downNode,
+    r.lockWait?.observed ?? 'not applicable',
+    r.staleReplayOutcome ?? r.concurrentReplayOutcome ?? `replicated=${(r.finalCopies ?? []).map((c: any) => c.rows?.[0]?.total_amount).join('/')}`,
+    r.verdict, r.reference,
+  ])) : 'No completed recovery-concurrency experiments.', '',
   '## Cleanup and existing-suite verification', '',
   table(['Check', 'Result', 'Evidence'], supporting.map(r => [r.event,
     r.event === 'cleanup-audit' ? `${r.fixturesChecked} owned fixtures checked; ${r.verdict}` : `Node ${r.node} trip 1 restored; suite exit ${r.suiteExitCode}`,
     r.reference])), '',
   'Runner transcripts: existing-suite-final.log (34 passed), final-experiments.log (58 passed, 18 protected write cases skipped), throughput-preflight.log (blocked before workload). Earlier failed setup and missing-inspection attempts remain visible above and in their original logs.', '',
   '## Counts of all attempts', '',
-  table(['Suite', 'Pass', 'Fail', 'Inconclusive'], ['distributed', 'isolation', 'throughput'].map(s => [s,
+  table(['Suite', 'Pass', 'Fail', 'Inconclusive'], ['distributed', 'isolation', 'throughput', 'recovery-concurrency'].map(s => [s,
     ...['Pass', 'Fail', 'Inconclusive'].map(v => cases.filter(r => r.suite === s && r.verdict === v).length),
   ])), '',
 ].join('\n');
