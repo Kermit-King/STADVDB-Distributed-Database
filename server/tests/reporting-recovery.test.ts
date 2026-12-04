@@ -74,6 +74,7 @@ describe('recovery replay', () => {
       commit: vi.fn(() => { applied ||= pendingReceipt; pendingReceipt = false; }),
       execute: vi.fn(async (sql: string) => {
         if (sql.startsWith('SELECT LogID')) return [applied ? [entry] : []];
+        if (sql.includes('MAX(EntryVersion)')) return [[{ latestVersion: 0, latestAppliedAtMs: 0 }]];
         if (sql.includes('FROM trips')) return [[]];
         if (sql.startsWith('INSERT INTO Recovery_Applied')) pendingReceipt = true;
       }),
@@ -99,8 +100,124 @@ describe('recovery replay', () => {
         expect(synced).toBe(false);
         const retry = await app.inject(request);
         expect(retry.statusCode).toBe(200);
-        expect(retry.json()).toMatchObject({ success: true, syncedCount: 1, hasMore: false });
+        expect(retry.json()).toMatchObject({ success: true, syncedCount: 1, skippedCount: 0, hasMore: false });
         expect(target.execute.mock.calls.filter(([sql]) => sql.startsWith('INSERT INTO trips'))).toHaveLength(1);
+      });
+    } finally {
+      mutableEnv.testLabEnabled = prevEnabled;
+      mutableEnv.testLabKey = prevKey;
+    }
+  });
+
+  it('skips superseded recovery updates when Recovery_Applied already has a newer version for the trip', async () => {
+    const staleEntry = {
+      logId: 201,
+      transactionId: 'stale-txn',
+      operation: 'UPDATE',
+      payload: { trip_id: 17, total_amount: 200, _version: 1000 },
+      timestampMs: 1000,
+    };
+    let synced = false;
+    const connection = () => ({
+      query: vi.fn(), beginTransaction: vi.fn(), commit: vi.fn(), rollback: vi.fn(), release: vi.fn(),
+    });
+    const source = {
+      ...connection(),
+      execute: vi.fn(async (sql: string) => {
+        if (sql.includes('FOR UPDATE')) return [synced ? [] : [staleEntry]];
+        if (sql.startsWith('UPDATE Recovery_Log')) synced = true;
+        return [[]];
+      }),
+    };
+    const target = {
+      ...connection(),
+      execute: vi.fn(async (sql: string) => {
+        if (sql.startsWith('SELECT LogID')) return [[]];
+        if (sql.includes('MAX(EntryVersion)')) return [[{ latestVersion: 2000, latestAppliedAtMs: 2000 }]];
+        return [[]];
+      }),
+    };
+    vi.spyOn(pools[2], 'getConnection').mockResolvedValue(source as never);
+    vi.spyOn(pools[1], 'getConnection').mockResolvedValue(target as never);
+    const mutableEnv = env as { testLabEnabled: boolean; testLabKey: string };
+    const prevEnabled = mutableEnv.testLabEnabled;
+    const prevKey = mutableEnv.testLabKey;
+    mutableEnv.testLabEnabled = true;
+    mutableEnv.testLabKey = 'test-recovery-key';
+
+    try {
+      await withApp(async (app) => {
+        const res = await app.inject({
+          method: 'POST',
+          url: '/api/recovery/sync',
+          headers: { 'x-test-lab-key': 'test-recovery-key' },
+          payload: { sourceNode: 2, targetNode: 1 },
+        });
+        expect(res.statusCode).toBe(200);
+        expect(res.json()).toMatchObject({ success: true, syncedCount: 0, skippedCount: 1, hasMore: false });
+        expect(synced).toBe(true);
+        expect(target.execute.mock.calls.filter(([sql]) => sql.startsWith('UPDATE trips'))).toHaveLength(0);
+        const receiptCall = target.execute.mock.calls.find(([sql]) =>
+          sql.includes('INSERT INTO Recovery_Applied'),
+        );
+        expect(receiptCall?.[1]).toEqual([2, 201, 'stale-txn', 17, 0]);
+      });
+    } finally {
+      mutableEnv.testLabEnabled = prevEnabled;
+      mutableEnv.testLabKey = prevKey;
+    }
+  });
+
+  it('skips legacy unversioned recovery updates whose timestamp is older than Recovery_Applied.AppliedAt', async () => {
+    const legacyStaleEntry = {
+      logId: 202,
+      transactionId: 'legacy-stale-txn',
+      operation: 'UPDATE',
+      payload: { trip_id: 17, total_amount: 150 },
+      timestampMs: 1700000000000,
+    };
+    let synced = false;
+    const connection = () => ({
+      query: vi.fn(), beginTransaction: vi.fn(), commit: vi.fn(), rollback: vi.fn(), release: vi.fn(),
+    });
+    const source = {
+      ...connection(),
+      execute: vi.fn(async (sql: string) => {
+        if (sql.includes('FOR UPDATE')) return [synced ? [] : [legacyStaleEntry]];
+        if (sql.startsWith('UPDATE Recovery_Log')) synced = true;
+        return [[]];
+      }),
+    };
+    const target = {
+      ...connection(),
+      execute: vi.fn(async (sql: string) => {
+        if (sql.startsWith('SELECT LogID')) return [[]];
+        if (sql.includes('MAX(EntryVersion)')) {
+          return [[{ latestVersion: 1700000005000, latestAppliedAtMs: 1700000005000 }]];
+        }
+        return [[]];
+      }),
+    };
+    vi.spyOn(pools[2], 'getConnection').mockResolvedValue(source as never);
+    vi.spyOn(pools[1], 'getConnection').mockResolvedValue(target as never);
+    const mutableEnv = env as { testLabEnabled: boolean; testLabKey: string };
+    const prevEnabled = mutableEnv.testLabEnabled;
+    const prevKey = mutableEnv.testLabKey;
+    mutableEnv.testLabEnabled = true;
+    mutableEnv.testLabKey = 'test-recovery-key';
+
+    try {
+      await withApp(async (app) => {
+        const res = await app.inject({
+          method: 'POST',
+          url: '/api/recovery/sync',
+          headers: { 'x-test-lab-key': 'test-recovery-key' },
+          payload: { sourceNode: 2, targetNode: 1 },
+        });
+        expect(res.statusCode).toBe(200);
+        expect(res.json()).toMatchObject({ success: true, syncedCount: 0, skippedCount: 1, hasMore: false });
+        expect(synced).toBe(true);
+        expect(target.execute.mock.calls.filter(([sql]) => sql.startsWith('UPDATE trips'))).toHaveLength(0);
       });
     } finally {
       mutableEnv.testLabEnabled = prevEnabled;

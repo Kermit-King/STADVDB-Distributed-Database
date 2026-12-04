@@ -11,5 +11,10 @@ CREATE TABLE IF NOT EXISTS Recovery_Applied (
     SourceNodeID TINYINT UNSIGNED NOT NULL,
     LogID INT NOT NULL,
     TxnID VARCHAR(100) NOT NULL,
-    PRIMARY KEY (SourceNodeID, LogID, TxnID)
+    TripID INT NULL,
+    EntryVersion BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    AppliedAt DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (SourceNodeID, LogID, TxnID),
+    INDEX idx_recovery_applied_trip_version (TripID, EntryVersion),
+    INDEX idx_recovery_applied_trip_time (TripID, AppliedAt)
 ) ENGINE=InnoDB;

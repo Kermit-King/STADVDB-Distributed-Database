@@ -6,7 +6,13 @@ import { getFragmentNodeForDate, getNodeConnection } from '../db/pools.js';
 import type { Trip, TxMetadata } from '../schemas/trips.js';
 import { NotFoundError } from './concurrency.js';
 import {
+  ensureRecoveryAppliedLedger,
+  getLatestAppliedState,
+  hasPendingRecoveryForTrip,
   insertRecoveryLogOnConnection,
+  nextEntryVersion,
+  recordRecoveryApplied,
+  type AppliedReceiptEntry,
   type RecoveryLogEntry,
 } from './recoveryBridge.js';
 
@@ -14,6 +20,13 @@ export class ReplicationUnavailableError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'ReplicationUnavailableError';
+  }
+}
+
+export class PendingRecoveryConflictError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'PendingRecoveryConflictError';
   }
 }
 
@@ -37,11 +50,20 @@ export interface UpdateTripPatch {
 export interface ReplicationDeps {
   getConnection: (nodeId: NodeId) => Promise<PoolConnection>;
   logPendingRecovery: (conn: PoolConnection, entry: RecoveryLogEntry) => Promise<void>;
+  ensureAppliedLedger: (conn: PoolConnection) => Promise<void>;
+  hasPendingRecovery: (conn: PoolConnection, targetNode: NodeId, tripId: number) => Promise<boolean>;
+  getLatestAppliedVersion: (conn: PoolConnection, tripId: number) => Promise<number>;
+  recordAppliedWrite: (conn: PoolConnection, entry: AppliedReceiptEntry) => Promise<void>;
 }
 
 const defaultDeps: ReplicationDeps = {
   getConnection: getNodeConnection,
   logPendingRecovery: insertRecoveryLogOnConnection,
+  ensureAppliedLedger: ensureRecoveryAppliedLedger,
+  hasPendingRecovery: hasPendingRecoveryForTrip,
+  getLatestAppliedVersion: async (conn, tripId) =>
+    (await getLatestAppliedState(conn, tripId)).latestVersion,
+  recordAppliedWrite: recordRecoveryApplied,
 };
 
 export interface ReplicateInsertOptions {
@@ -158,6 +180,30 @@ function safeRelease(conn: PoolConnection | null): void {
     conn.release();
   } catch {
     // Ignore release errors.
+  }
+}
+
+async function assertNoPendingRecoveryBetween(
+  connA: PoolConnection,
+  nodeA: NodeId,
+  connB: PoolConnection,
+  nodeB: NodeId,
+  tripId: number,
+  deps: ReplicationDeps,
+): Promise<void> {
+  const [pendingAtoB, pendingBtoA] = await Promise.all([
+    deps.hasPendingRecovery(connA, nodeB, tripId),
+    deps.hasPendingRecovery(connB, nodeA, tripId),
+  ]);
+  if (pendingAtoB) {
+    throw new PendingRecoveryConflictError(
+      `Pending recovery entries for trip ${tripId} on Node ${nodeA} targeting Node ${nodeB} must be replayed before applying newer writes.`,
+    );
+  }
+  if (pendingBtoA) {
+    throw new PendingRecoveryConflictError(
+      `Pending recovery entries for trip ${tripId} on Node ${nodeB} targeting Node ${nodeA} must be replayed before applying newer writes.`,
+    );
   }
 }
 
@@ -284,8 +330,23 @@ export async function replicateInsert(
   if (connCentral && connFrag) {
     let centralCommitted = false;
     let createdTrip: Trip | null = null;
+    let writeVersion = 0;
 
     try {
+      await deps.ensureAppliedLedger(connCentral);
+      await deps.ensureAppliedLedger(connFrag);
+
+      if (options.trip.trip_id !== undefined) {
+        await assertNoPendingRecoveryBetween(
+          connCentral,
+          centralNode,
+          connFrag,
+          fragmentNode,
+          options.trip.trip_id,
+          deps,
+        );
+      }
+
       await configureSessionAndBegin(connCentral, isolationLevel);
       await configureSessionAndBegin(connFrag, isolationLevel);
 
@@ -300,6 +361,31 @@ export async function replicateInsert(
       };
 
       await insertTripOnConn(connFrag, createdTrip);
+
+      if (options.trip.trip_id !== undefined) {
+        const [centralVer, fragVer] = await Promise.all([
+          deps.getLatestAppliedVersion(connCentral, tripId),
+          deps.getLatestAppliedVersion(connFrag, tripId),
+        ]);
+        writeVersion = nextEntryVersion(centralVer, fragVer);
+      } else {
+        writeVersion = nextEntryVersion();
+      }
+
+      await deps.recordAppliedWrite(connCentral, {
+        sourceNode: 0,
+        logId: 0,
+        txId,
+        tripId,
+        entryVersion: writeVersion,
+      });
+      await deps.recordAppliedWrite(connFrag, {
+        sourceNode: 0,
+        logId: 0,
+        txId,
+        tripId,
+        entryVersion: writeVersion,
+      });
 
       await connCentral.commit();
       centralCommitted = true;
@@ -318,6 +404,7 @@ export async function replicateInsert(
             targetNode: fragmentNode,
             operation: 'INSERT',
             rowData: { ...createdTrip },
+            version: writeVersion,
           });
           return {
             trip: createdTrip,
@@ -367,12 +454,21 @@ export async function replicateInsert(
         await configureSessionAndBegin(connCentral, isolationLevel);
         const fallbackTripId = await insertTripOnConn(connCentral, options.trip);
         const fallbackTrip: Trip = { ...createdTrip, trip_id: fallbackTripId };
+        const fallbackVersion = nextEntryVersion(writeVersion);
+        await deps.recordAppliedWrite(connCentral, {
+          sourceNode: 0,
+          logId: 0,
+          txId,
+          tripId: fallbackTripId,
+          entryVersion: fallbackVersion,
+        });
         await deps.logPendingRecovery(connCentral, {
           txId,
           sourceNode: centralNode,
           targetNode: fragmentNode,
           operation: 'INSERT',
           rowData: { ...fallbackTrip },
+          version: fallbackVersion,
         });
         await connCentral.commit();
         return {
@@ -402,6 +498,7 @@ export async function replicateInsert(
   const survivingConn = (connCentral ?? connFrag)!;
 
   try {
+    await deps.ensureAppliedLedger(survivingConn);
     await configureSessionAndBegin(survivingConn, isolationLevel);
     const tripId = await insertTripOnConn(survivingConn, options.trip);
     const createdTrip: Trip = {
@@ -412,13 +509,26 @@ export async function replicateInsert(
       total_amount: options.trip.total_amount,
       trip_distance: options.trip.trip_distance,
     };
+    const localVersion =
+      options.trip.trip_id !== undefined
+        ? await deps.getLatestAppliedVersion(survivingConn, tripId)
+        : 0;
+    const writeVersion = nextEntryVersion(localVersion);
 
+    await deps.recordAppliedWrite(survivingConn, {
+      sourceNode: 0,
+      logId: 0,
+      txId,
+      tripId,
+      entryVersion: writeVersion,
+    });
     await deps.logPendingRecovery(survivingConn, {
       txId,
       sourceNode: survivingNode,
       targetNode: failedNode,
       operation: 'INSERT',
       rowData: { ...createdTrip },
+      version: writeVersion,
     });
 
     await survivingConn.commit();
@@ -471,6 +581,7 @@ export async function replicateUpdate(
     let connNewFrag: PoolConnection | null = null;
 
     try {
+      await deps.ensureAppliedLedger(connCentral);
       await configureSessionAndBegin(connCentral, isolationLevel);
 
       const [rows] = await connCentral.execute<TripRow[]>(
@@ -497,9 +608,6 @@ export async function replicateUpdate(
         options.patch,
       );
 
-      // Apply update on Node 1
-      await connCentral.execute(updateSql, updateValues);
-
       const pendingRecoveryNodes: NodeId[] = [];
       const replicatedNodes: NodeId[] = [1];
       const targetNodes: NodeId[] = isCrossFragment
@@ -511,22 +619,66 @@ export async function replicateUpdate(
         connOldFrag = fragAttempt.conn;
 
         if (connOldFrag) {
+          await deps.ensureAppliedLedger(connOldFrag);
+          await assertNoPendingRecoveryBetween(
+            connCentral,
+            1,
+            connOldFrag,
+            oldFragNode,
+            options.tripId,
+            deps,
+          );
           await configureSessionAndBegin(connOldFrag, isolationLevel);
           await connOldFrag.execute<TripRow[]>(
             'SELECT * FROM trips WHERE trip_id = ? FOR UPDATE',
             [options.tripId],
           );
+
+          const [centralVer, fragVer] = await Promise.all([
+            deps.getLatestAppliedVersion(connCentral, options.tripId),
+            deps.getLatestAppliedVersion(connOldFrag, options.tripId),
+          ]);
+          const writeVersion = nextEntryVersion(centralVer, fragVer);
+
+          await connCentral.execute(updateSql, updateValues);
           await connOldFrag.execute(updateSql, updateValues);
+          await deps.recordAppliedWrite(connCentral, {
+            sourceNode: 0,
+            logId: 0,
+            txId,
+            tripId: options.tripId,
+            entryVersion: writeVersion,
+          });
+          await deps.recordAppliedWrite(connOldFrag, {
+            sourceNode: 0,
+            logId: 0,
+            txId,
+            tripId: options.tripId,
+            entryVersion: writeVersion,
+          });
+
           await connCentral.commit();
           await connOldFrag.commit();
           replicatedNodes.push(oldFragNode);
         } else {
+          const centralVer = await deps.getLatestAppliedVersion(connCentral, options.tripId);
+          const writeVersion = nextEntryVersion(centralVer);
+
+          await connCentral.execute(updateSql, updateValues);
+          await deps.recordAppliedWrite(connCentral, {
+            sourceNode: 0,
+            logId: 0,
+            txId,
+            tripId: options.tripId,
+            entryVersion: writeVersion,
+          });
           await deps.logPendingRecovery(connCentral, {
             txId,
             sourceNode: 1,
             targetNode: oldFragNode,
             operation: 'UPDATE',
             rowData: { trip_id: options.tripId, ...options.patch },
+            version: writeVersion,
           });
           await connCentral.commit();
           pendingRecoveryNodes.push(oldFragNode);
@@ -541,8 +693,54 @@ export async function replicateUpdate(
         connNewFrag = newAttempt.conn;
 
         if (connOldFrag) {
+          await deps.ensureAppliedLedger(connOldFrag);
+          await assertNoPendingRecoveryBetween(
+            connCentral,
+            1,
+            connOldFrag,
+            oldFragNode,
+            options.tripId,
+            deps,
+          );
+        }
+        if (connNewFrag) {
+          await deps.ensureAppliedLedger(connNewFrag);
+          await assertNoPendingRecoveryBetween(
+            connCentral,
+            1,
+            connNewFrag,
+            newFragNode,
+            options.tripId,
+            deps,
+          );
+        }
+
+        const observedVersions = await Promise.all([
+          deps.getLatestAppliedVersion(connCentral, options.tripId),
+          connOldFrag ? deps.getLatestAppliedVersion(connOldFrag, options.tripId) : Promise.resolve(0),
+          connNewFrag ? deps.getLatestAppliedVersion(connNewFrag, options.tripId) : Promise.resolve(0),
+        ]);
+        const writeVersion = nextEntryVersion(...observedVersions);
+
+        await connCentral.execute(updateSql, updateValues);
+        await deps.recordAppliedWrite(connCentral, {
+          sourceNode: 0,
+          logId: 0,
+          txId,
+          tripId: options.tripId,
+          entryVersion: writeVersion,
+        });
+
+        if (connOldFrag) {
           await configureSessionAndBegin(connOldFrag, isolationLevel);
           await connOldFrag.execute('DELETE FROM trips WHERE trip_id = ?', [options.tripId]);
+          await deps.recordAppliedWrite(connOldFrag, {
+            sourceNode: 0,
+            logId: 0,
+            txId,
+            tripId: options.tripId,
+            entryVersion: writeVersion,
+          });
         } else {
           await deps.logPendingRecovery(connCentral, {
             txId,
@@ -550,6 +748,7 @@ export async function replicateUpdate(
             targetNode: oldFragNode,
             operation: 'DELETE',
             rowData: { trip_id: options.tripId },
+            version: writeVersion,
           });
           pendingRecoveryNodes.push(oldFragNode);
         }
@@ -557,6 +756,13 @@ export async function replicateUpdate(
         if (connNewFrag) {
           await configureSessionAndBegin(connNewFrag, isolationLevel);
           await insertTripOnConn(connNewFrag, updatedTrip);
+          await deps.recordAppliedWrite(connNewFrag, {
+            sourceNode: 0,
+            logId: 0,
+            txId,
+            tripId: options.tripId,
+            entryVersion: writeVersion,
+          });
         } else {
           await deps.logPendingRecovery(connCentral, {
             txId,
@@ -564,6 +770,7 @@ export async function replicateUpdate(
             targetNode: newFragNode,
             operation: 'INSERT',
             rowData: { ...updatedTrip },
+            version: writeVersion,
           });
           pendingRecoveryNodes.push(newFragNode);
         }
@@ -617,6 +824,7 @@ export async function replicateUpdate(
     const connFrag = attempt.conn;
 
     try {
+      await deps.ensureAppliedLedger(connFrag);
       await configureSessionAndBegin(connFrag, isolationLevel);
       const [rows] = await connFrag.execute<TripRow[]>(
         'SELECT * FROM trips WHERE trip_id = ? FOR UPDATE',
@@ -642,13 +850,24 @@ export async function replicateUpdate(
         options.tripId,
         options.patch,
       );
+      const fragVer = await deps.getLatestAppliedVersion(connFrag, options.tripId);
+      const writeVersion = nextEntryVersion(fragVer);
+
       await connFrag.execute(updateSql, updateValues);
+      await deps.recordAppliedWrite(connFrag, {
+        sourceNode: 0,
+        logId: 0,
+        txId,
+        tripId: options.tripId,
+        entryVersion: writeVersion,
+      });
       await deps.logPendingRecovery(connFrag, {
         txId,
         sourceNode: fragNode,
         targetNode: 1,
         operation: 'UPDATE',
         rowData: { trip_id: options.tripId, ...options.patch },
+        version: writeVersion,
       });
       await connFrag.commit();
 
@@ -705,6 +924,7 @@ export async function replicateDelete(
     let connFrag: PoolConnection | null = null;
 
     try {
+      await deps.ensureAppliedLedger(connCentral);
       await configureSessionAndBegin(connCentral, isolationLevel);
 
       const [rows] = await connCentral.execute<TripRow[]>(
@@ -720,8 +940,6 @@ export async function replicateDelete(
       const currentTrip = normalizeTripRow(existingRow);
       const fragNode = getFragmentNodeForDate(currentTrip.pickup_date);
 
-      await connCentral.execute('DELETE FROM trips WHERE trip_id = ?', [options.tripId]);
-
       const fragAttempt = await tryAcquireNode(fragNode, deps);
       connFrag = fragAttempt.conn;
 
@@ -729,22 +947,64 @@ export async function replicateDelete(
       const pendingRecoveryNodes: NodeId[] = [];
 
       if (connFrag) {
+        await deps.ensureAppliedLedger(connFrag);
+        await assertNoPendingRecoveryBetween(
+          connCentral,
+          1,
+          connFrag,
+          fragNode,
+          options.tripId,
+          deps,
+        );
         await configureSessionAndBegin(connFrag, isolationLevel);
         await connFrag.execute<TripRow[]>(
           'SELECT * FROM trips WHERE trip_id = ? FOR UPDATE',
           [options.tripId],
         );
+        const [centralVer, fragVer] = await Promise.all([
+          deps.getLatestAppliedVersion(connCentral, options.tripId),
+          deps.getLatestAppliedVersion(connFrag, options.tripId),
+        ]);
+        const writeVersion = nextEntryVersion(centralVer, fragVer);
+
+        await connCentral.execute('DELETE FROM trips WHERE trip_id = ?', [options.tripId]);
         await connFrag.execute('DELETE FROM trips WHERE trip_id = ?', [options.tripId]);
+        await deps.recordAppliedWrite(connCentral, {
+          sourceNode: 0,
+          logId: 0,
+          txId,
+          tripId: options.tripId,
+          entryVersion: writeVersion,
+        });
+        await deps.recordAppliedWrite(connFrag, {
+          sourceNode: 0,
+          logId: 0,
+          txId,
+          tripId: options.tripId,
+          entryVersion: writeVersion,
+        });
         await connCentral.commit();
         await connFrag.commit();
         replicatedNodes.push(fragNode);
       } else {
+        const centralVer = await deps.getLatestAppliedVersion(connCentral, options.tripId);
+        const writeVersion = nextEntryVersion(centralVer);
+
+        await connCentral.execute('DELETE FROM trips WHERE trip_id = ?', [options.tripId]);
+        await deps.recordAppliedWrite(connCentral, {
+          sourceNode: 0,
+          logId: 0,
+          txId,
+          tripId: options.tripId,
+          entryVersion: writeVersion,
+        });
         await deps.logPendingRecovery(connCentral, {
           txId,
           sourceNode: 1,
           targetNode: fragNode,
           operation: 'DELETE',
           rowData: { trip_id: options.tripId },
+          version: writeVersion,
         });
         await connCentral.commit();
         pendingRecoveryNodes.push(fragNode);
@@ -786,6 +1046,7 @@ export async function replicateDelete(
     const connFrag = attempt.conn;
 
     try {
+      await deps.ensureAppliedLedger(connFrag);
       await configureSessionAndBegin(connFrag, isolationLevel);
       const [rows] = await connFrag.execute<TripRow[]>(
         'SELECT * FROM trips WHERE trip_id = ? FOR UPDATE',
@@ -796,13 +1057,24 @@ export async function replicateDelete(
         continue;
       }
 
+      const fragVer = await deps.getLatestAppliedVersion(connFrag, options.tripId);
+      const writeVersion = nextEntryVersion(fragVer);
+
       await connFrag.execute('DELETE FROM trips WHERE trip_id = ?', [options.tripId]);
+      await deps.recordAppliedWrite(connFrag, {
+        sourceNode: 0,
+        logId: 0,
+        txId,
+        tripId: options.tripId,
+        entryVersion: writeVersion,
+      });
       await deps.logPendingRecovery(connFrag, {
         txId,
         sourceNode: fragNode,
         targetNode: 1,
         operation: 'DELETE',
         rowData: { trip_id: options.tripId },
+        version: writeVersion,
       });
       await connFrag.commit();
 

@@ -18,6 +18,7 @@ import {
   NotFoundError,
 } from '../services/concurrency.js';
 import {
+  PendingRecoveryConflictError,
   replicateInsert,
   ReplicationUnavailableError,
 } from '../services/replication.js';
@@ -53,6 +54,9 @@ export const tripsRoutes: FastifyPluginAsyncTypebox = async (app) => {
       } catch (err) {
         if (err instanceof ReplicationUnavailableError) {
           return reply.code(503).send({ error: 'SERVICE_UNAVAILABLE', message: err.message });
+        }
+        if (err instanceof PendingRecoveryConflictError) {
+          return reply.code(409).send({ error: 'PENDING_RECOVERY_CONFLICT', message: err.message });
         }
         if (err instanceof ConcurrencyConflictError) {
           return reply.code(409).send({ error: 'CONCURRENCY_CONFLICT', message: err.message });
@@ -143,6 +147,9 @@ export const tripsRoutes: FastifyPluginAsyncTypebox = async (app) => {
         if (err instanceof NotFoundError) {
           return reply.code(404).send({ error: 'NOT_FOUND', message: err.message });
         }
+        if (err instanceof PendingRecoveryConflictError) {
+          return reply.code(409).send({ error: 'PENDING_RECOVERY_CONFLICT', message: err.message });
+        }
         if (err instanceof ConcurrencyConflictError) {
           return reply.code(409).send({ error: 'CONCURRENCY_CONFLICT', message: err.message });
         }
@@ -187,6 +194,9 @@ export const tripsRoutes: FastifyPluginAsyncTypebox = async (app) => {
       } catch (err) {
         if (err instanceof NotFoundError) {
           return reply.code(404).send({ error: 'NOT_FOUND', message: err.message });
+        }
+        if (err instanceof PendingRecoveryConflictError) {
+          return reply.code(409).send({ error: 'PENDING_RECOVERY_CONFLICT', message: err.message });
         }
         if (err instanceof ConcurrencyConflictError) {
           return reply.code(409).send({ error: 'CONCURRENCY_CONFLICT', message: err.message });

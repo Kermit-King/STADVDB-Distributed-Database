@@ -3,35 +3,63 @@ import type { PoolConnection, RowDataPacket } from 'mysql2/promise';
 import type { NodeId } from '../config/env.js';
 import { getNodeConnection } from '../db/pools.js';
 import { safeRollback, type TripRow } from './concurrency.js';
-import { toRecoveryNodeName } from './recoveryBridge.js';
+import {
+  ensureRecoveryAppliedLedger,
+  getLatestAppliedState,
+  nextEntryVersion,
+  PENDING_RECOVERY_STATUS,
+  recordRecoveryApplied,
+  toRecoveryNodeName,
+} from './recoveryBridge.js';
 
 interface PendingEntry extends RowDataPacket {
   logId: number;
   transactionId: string;
   operation: string;
   payload: unknown;
+  timestampMs?: string | number | null;
+}
+
+interface ParsedPayload {
+  row: Record<string, unknown>;
+  tripId: number;
+  entryVersion: number;
 }
 
 const tripFields = ['pickup_date', 'pickup_borough', 'payment_method', 'total_amount', 'trip_distance'] as const;
-const pendingStatus = 'COMMITTED_LOCAL_PENDING_RECOVERY';
 const batchSize = 50;
 
-async function applyTripChange(conn: PoolConnection, entry: PendingEntry) {
-  const payload: unknown = typeof entry.payload === 'string' ? JSON.parse(entry.payload) : entry.payload;
+function parseRecoveryPayload(rawPayload: unknown): ParsedPayload {
+  const payload: unknown = typeof rawPayload === 'string' ? JSON.parse(rawPayload) : rawPayload;
   if (!payload || typeof payload !== 'object') throw new Error('Invalid recovery payload');
   const row = payload as Record<string, unknown>;
   const id = row.trip_id;
-  if (typeof id !== 'number' || !Number.isSafeInteger(id) || id < 1) throw new Error('Invalid recovery trip ID');
+  if (typeof id !== 'number' || !Number.isSafeInteger(id) || id < 1) {
+    throw new Error('Invalid recovery trip ID');
+  }
+  const rawVersion = row._version;
+  const entryVersion =
+    typeof rawVersion === 'number' && Number.isSafeInteger(rawVersion) && rawVersion > 0
+      ? rawVersion
+      : 0;
+  return { row, tripId: id, entryVersion };
+}
 
-  if (entry.operation === 'DELETE') {
+async function applyTripChange(
+  conn: PoolConnection,
+  operation: string,
+  row: Record<string, unknown>,
+  id: number,
+) {
+  if (operation === 'DELETE') {
     await conn.execute('DELETE FROM trips WHERE trip_id = ?', [id]);
     return;
   }
-  if (entry.operation !== 'INSERT' && entry.operation !== 'UPDATE') {
+  if (operation !== 'INSERT' && operation !== 'UPDATE') {
     throw new Error('Unsupported recovery operation');
   }
 
-  const fields = entry.operation === 'INSERT' ? tripFields : tripFields.filter((key) => Object.hasOwn(row, key));
+  const fields = operation === 'INSERT' ? tripFields : tripFields.filter((key) => Object.hasOwn(row, key));
   const values = fields.map((key) => {
     const value = row[key];
     if ((typeof value === 'string' && value.length > 0) || (typeof value === 'number' && Number.isFinite(value))) return value;
@@ -43,7 +71,7 @@ async function applyTripChange(conn: PoolConnection, entry: PendingEntry) {
     'SELECT trip_id, pickup_date, pickup_borough, payment_method, total_amount, trip_distance FROM trips WHERE trip_id = ? FOR UPDATE',
     [id],
   );
-  if (entry.operation === 'UPDATE') {
+  if (operation === 'UPDATE') {
     if (!existing) throw new Error('Recovery update target row is missing');
     await conn.execute(`UPDATE trips SET ${fields.map((field) => `${field} = ?`).join(', ')} WHERE trip_id = ?`, [...values, id]);
   } else if (!existing) {
@@ -58,45 +86,34 @@ async function applyTripChange(conn: PoolConnection, entry: PendingEntry) {
   }
 }
 
-async function ensureReplayLedger(conn: PoolConnection) {
-  try {
-    await conn.query('SELECT 1 FROM Recovery_Applied LIMIT 0');
-  } catch (error) {
-    if (!(error instanceof Error) || !('code' in error) || error.code !== 'ER_NO_SUCH_TABLE') throw error;
-    await conn.query(`CREATE TABLE IF NOT EXISTS Recovery_Applied (
-      SourceNodeID TINYINT UNSIGNED NOT NULL,
-      LogID INT NOT NULL,
-      TxnID VARCHAR(100) NOT NULL,
-      PRIMARY KEY (SourceNodeID, LogID, TxnID)
-    ) ENGINE=InnoDB`);
-  }
-}
-
 export async function replayRecovery(sourceNode: NodeId, targetNode: NodeId, logger: FastifyBaseLogger) {
   let source: PoolConnection | null = null;
   let target: PoolConnection | null = null;
   let syncedCount = 0;
+  let skippedCount = 0;
   let logId: number | undefined;
-  const pending = [toRecoveryNodeName(targetNode), pendingStatus];
+  const pending = [toRecoveryNodeName(targetNode), PENDING_RECOVERY_STATUS];
   try {
     source = await getNodeConnection(sourceNode);
-    while (syncedCount < batchSize) {
+    while (syncedCount + skippedCount < batchSize) {
       await source.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
       await source.beginTransaction();
       const [[entry]] = await source.execute<PendingEntry[]>(
-        `SELECT LogID AS logId, TxnID AS transactionId, OperationType AS operation, DataPayload AS payload
+        `SELECT LogID AS logId, TxnID AS transactionId, OperationType AS operation, DataPayload AS payload,
+                UNIX_TIMESTAMP(\`Timestamp\`) * 1000 AS timestampMs
          FROM Recovery_Log WHERE TargetNodeID = ? AND Status = ? ORDER BY LogID LIMIT 1 FOR UPDATE`,
         pending,
       );
       if (!entry) {
         await source.commit();
-        return { success: true, syncedCount, hasMore: false };
+        return { success: true, syncedCount, skippedCount, hasMore: false };
       }
       logId = entry.logId;
+      const { row, tripId, entryVersion } = parseRecoveryPayload(entry.payload);
 
       if (!target) {
         target = await getNodeConnection(targetNode);
-        await ensureReplayLedger(target);
+        await ensureRecoveryAppliedLedger(target);
       }
       await target.beginTransaction();
       const key = [sourceNode, entry.logId, entry.transactionId];
@@ -104,23 +121,73 @@ export async function replayRecovery(sourceNode: NodeId, targetNode: NodeId, log
         'SELECT LogID FROM Recovery_Applied WHERE SourceNodeID = ? AND LogID = ? AND TxnID = ? FOR UPDATE',
         key,
       );
+
+      let wasSuperseded = false;
       if (!applied) {
-        await applyTripChange(target, entry);
-        await target.execute('INSERT INTO Recovery_Applied (SourceNodeID, LogID, TxnID) VALUES (?, ?, ?)', key);
+        const { latestVersion, latestAppliedAtMs } = await getLatestAppliedState(target, tripId, true);
+        const entryTimestampMs = Number(entry.timestampMs ?? 0);
+        const supersededByVersion =
+          entryVersion > 0 && latestVersion > 0 && entryVersion <= latestVersion;
+        const supersededByTimestamp =
+          entryVersion === 0 &&
+          entryTimestampMs > 0 &&
+          ((latestAppliedAtMs > 0 && entryTimestampMs <= latestAppliedAtMs) ||
+            (latestVersion > 0 && entryTimestampMs <= latestVersion));
+
+        if (supersededByVersion || supersededByTimestamp) {
+          wasSuperseded = true;
+          logger.warn(
+            {
+              sourceNode,
+              targetNode,
+              logId: entry.logId,
+              transactionId: entry.transactionId,
+              tripId,
+              entryVersion,
+              latestVersion,
+              entryTimestampMs,
+              latestAppliedAtMs,
+            },
+            'Skipping superseded recovery entry',
+          );
+          await recordRecoveryApplied(target, {
+            sourceNode,
+            logId: entry.logId,
+            txId: entry.transactionId,
+            tripId,
+            entryVersion: 0,
+          });
+        } else {
+          await applyTripChange(target, entry.operation, row, tripId);
+          const appliedVersion =
+            entryVersion > 0 ? entryVersion : nextEntryVersion(latestVersion, entryTimestampMs);
+          await recordRecoveryApplied(target, {
+            sourceNode,
+            logId: entry.logId,
+            txId: entry.transactionId,
+            tripId,
+            entryVersion: appliedVersion,
+          });
+        }
       }
+
       // Keep the destination write and its replay receipt atomic across source retries.
       await target.commit();
       await source.execute("UPDATE Recovery_Log SET Status = 'SYNCED' WHERE LogID = ?", [entry.logId]);
       await source.commit();
-      syncedCount++;
+      if (wasSuperseded) {
+        skippedCount++;
+      } else {
+        syncedCount++;
+      }
     }
     const [[remaining]] = await source.execute<RowDataPacket[]>(
       'SELECT LogID FROM Recovery_Log WHERE TargetNodeID = ? AND Status = ? LIMIT 1',
       pending,
     );
-    return { success: true, syncedCount, hasMore: Boolean(remaining) };
+    return { success: true, syncedCount, skippedCount, hasMore: Boolean(remaining) };
   } catch (err) {
-    const context = { sourceNode, targetNode, logId, syncedCount };
+    const context = { sourceNode, targetNode, logId, syncedCount, skippedCount };
     logger.warn({ ...context, err }, 'Recovery replay stopped');
     await safeRollback(target, logger, context);
     await safeRollback(source, logger, context);

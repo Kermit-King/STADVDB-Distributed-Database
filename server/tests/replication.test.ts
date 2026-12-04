@@ -12,6 +12,7 @@ import {
 import {
   getTargetNodesForDate,
   isNodeUnavailableError,
+  PendingRecoveryConflictError,
   replicateDelete,
   replicateInsert,
   replicateUpdate,
@@ -62,6 +63,12 @@ function createMockConnection(
     executes.push({ sql, params });
     if (executeImpl) {
       return executeImpl(sql, params);
+    }
+    if (sql.includes('FROM Recovery_Log')) {
+      return [[], []];
+    }
+    if (sql.includes('FROM Recovery_Applied')) {
+      return [[{ latestVersion: 0, latestAppliedAtMs: 0 }], []];
     }
     return [{ insertId: 100001, affectedRows: 1 }, []];
   });
@@ -319,11 +326,15 @@ describe('Replication Service (Member 2)', () => {
 
     it('synchronously updates Node 1 and fragment node in Node 1-first lock order', async () => {
       const node1 = createMockConnection(async (sql) => {
-        if (sql.startsWith('SELECT')) return [[sampleH1Row], []];
+        if (sql.includes('FROM trips')) return [[sampleH1Row], []];
+        if (sql.includes('FROM Recovery_Log')) return [[], []];
+        if (sql.includes('FROM Recovery_Applied')) return [[{ latestVersion: 0, latestAppliedAtMs: 0 }], []];
         return [{ affectedRows: 1 }, []];
       });
       const node2 = createMockConnection(async (sql) => {
-        if (sql.startsWith('SELECT')) return [[sampleH1Row], []];
+        if (sql.includes('FROM trips')) return [[sampleH1Row], []];
+        if (sql.includes('FROM Recovery_Log')) return [[], []];
+        if (sql.includes('FROM Recovery_Applied')) return [[{ latestVersion: 0, latestAppliedAtMs: 0 }], []];
         return [{ affectedRows: 1 }, []];
       });
 
@@ -342,11 +353,15 @@ describe('Replication Service (Member 2)', () => {
       expect(result.meta.pendingRecoveryNodes).toEqual([]);
       expect(node1.commit).toHaveBeenCalledTimes(1);
       expect(node2.commit).toHaveBeenCalledTimes(1);
+      expect(node1.executes.some((e) => e.sql.includes('INSERT INTO Recovery_Applied'))).toBe(true);
+      expect(node2.executes.some((e) => e.sql.includes('INSERT INTO Recovery_Applied'))).toBe(true);
     });
 
     it('migrates row across fragments when pickup_date crosses 2026-06-15 / 2026-06-16', async () => {
       const node1 = createMockConnection(async (sql) => {
-        if (sql.startsWith('SELECT')) return [[sampleH1Row], []];
+        if (sql.includes('FROM trips')) return [[sampleH1Row], []];
+        if (sql.includes('FROM Recovery_Log')) return [[], []];
+        if (sql.includes('FROM Recovery_Applied')) return [[{ latestVersion: 0, latestAppliedAtMs: 0 }], []];
         return [{ affectedRows: 1 }, []];
       });
       const node2 = createMockConnection();
@@ -368,8 +383,8 @@ describe('Replication Service (Member 2)', () => {
       expect(result.trip.pickup_date).toBe('2026-06-20');
       expect(result.meta.targetNodes).toEqual([1, 2, 3]);
       expect(result.meta.replicatedNodes).toEqual([1, 2, 3]);
-      expect(node2.executes[0]?.sql).toContain('DELETE FROM trips');
-      expect(node3.executes[0]?.sql).toContain('INSERT INTO trips');
+      expect(node2.executes.some((e) => e.sql.includes('DELETE FROM trips'))).toBe(true);
+      expect(node3.executes.some((e) => e.sql.includes('INSERT INTO trips'))).toBe(true);
       expect(node1.commit).toHaveBeenCalledTimes(1);
       expect(node2.commit).toHaveBeenCalledTimes(1);
       expect(node3.commit).toHaveBeenCalledTimes(1);
@@ -377,7 +392,8 @@ describe('Replication Service (Member 2)', () => {
 
     it('logs UPDATE to Recovery_Log when fragment node is unreachable', async () => {
       const node1 = createMockConnection(async (sql) => {
-        if (sql.startsWith('SELECT')) return [[sampleH1Row], []];
+        if (sql.includes('FROM trips')) return [[sampleH1Row], []];
+        if (sql.includes('FROM Recovery_Applied')) return [[{ latestVersion: 10, latestAppliedAtMs: 0 }], []];
         return [{ affectedRows: 1 }, []];
       });
       const recoveryLogs: RecoveryLogEntry[] = [];
@@ -405,6 +421,35 @@ describe('Replication Service (Member 2)', () => {
         operation: 'UPDATE',
         rowData: { trip_id: 500, total_amount: 33.5 },
       });
+      expect(recoveryLogs[0]?.version).toBeGreaterThan(10);
+    });
+
+    it('blocks newer UPDATE when older recovery entries remain pending between reachable nodes', async () => {
+      const node1 = createMockConnection(async (sql) => {
+        if (sql.includes('FROM trips')) return [[sampleH1Row], []];
+        if (sql.includes('FROM Recovery_Log')) return [[], []];
+        return [{ affectedRows: 1 }, []];
+      });
+      const node2 = createMockConnection(async (sql) => {
+        if (sql.includes('FROM Recovery_Log')) return [[{ LogID: 77 }], []];
+        return [{ affectedRows: 1 }, []];
+      });
+
+      await expect(
+        replicateUpdate({
+          tripId: 500,
+          patch: { total_amount: 300 },
+          logger: createMockLogger(),
+          deps: {
+            getConnection: async (id) => (id === 1 ? node1.conn : node2.conn),
+          },
+        }),
+      ).rejects.toBeInstanceOf(PendingRecoveryConflictError);
+
+      expect(node1.commit).not.toHaveBeenCalled();
+      expect(node2.commit).not.toHaveBeenCalled();
+      expect(node1.rollback).toHaveBeenCalledTimes(1);
+      expect(node1.executes.some((e) => e.sql.startsWith('UPDATE trips'))).toBe(false);
     });
 
     it('throws NotFoundError and rolls back when trip does not exist', async () => {
@@ -424,11 +469,15 @@ describe('Replication Service (Member 2)', () => {
 
     it('propagates caller txId and attempt number for Member 1 retry loop', async () => {
       const node1 = createMockConnection(async (sql) => {
-        if (sql.startsWith('SELECT')) return [[sampleH1Row], []];
+        if (sql.includes('FROM trips')) return [[sampleH1Row], []];
+        if (sql.includes('FROM Recovery_Log')) return [[], []];
+        if (sql.includes('FROM Recovery_Applied')) return [[{ latestVersion: 0, latestAppliedAtMs: 0 }], []];
         return [{ affectedRows: 1 }, []];
       });
       const node2 = createMockConnection(async (sql) => {
-        if (sql.startsWith('SELECT')) return [[sampleH1Row], []];
+        if (sql.includes('FROM trips')) return [[sampleH1Row], []];
+        if (sql.includes('FROM Recovery_Log')) return [[], []];
+        if (sql.includes('FROM Recovery_Applied')) return [[{ latestVersion: 0, latestAppliedAtMs: 0 }], []];
         return [{ affectedRows: 1 }, []];
       });
 
@@ -447,10 +496,13 @@ describe('Replication Service (Member 2)', () => {
 
     it('rolls back both nodes and rethrows retryable lock errors (1213/1205) without Recovery_Log', async () => {
       const node1 = createMockConnection(async (sql) => {
-        if (sql.startsWith('SELECT')) return [[sampleH1Row], []];
+        if (sql.includes('FROM trips')) return [[sampleH1Row], []];
+        if (sql.includes('FROM Recovery_Log')) return [[], []];
+        if (sql.includes('FROM Recovery_Applied')) return [[{ latestVersion: 0, latestAppliedAtMs: 0 }], []];
         return [{ affectedRows: 1 }, []];
       });
-      const node2 = createMockConnection(async () => {
+      const node2 = createMockConnection(async (sql) => {
+        if (sql.includes('FROM Recovery_Log')) return [[], []];
         const err = new Error('Lock wait timeout exceeded') as Error & { errno: number };
         err.errno = 1205;
         throw err;
@@ -491,11 +543,15 @@ describe('Replication Service (Member 2)', () => {
 
     it('synchronously deletes from Node 1 and Node 3 for H2 trips', async () => {
       const node1 = createMockConnection(async (sql) => {
-        if (sql.startsWith('SELECT')) return [[sampleH2Row], []];
+        if (sql.includes('FROM trips')) return [[sampleH2Row], []];
+        if (sql.includes('FROM Recovery_Log')) return [[], []];
+        if (sql.includes('FROM Recovery_Applied')) return [[{ latestVersion: 0, latestAppliedAtMs: 0 }], []];
         return [{ affectedRows: 1 }, []];
       });
       const node3 = createMockConnection(async (sql) => {
-        if (sql.startsWith('SELECT')) return [[sampleH2Row], []];
+        if (sql.includes('FROM trips')) return [[sampleH2Row], []];
+        if (sql.includes('FROM Recovery_Log')) return [[], []];
+        if (sql.includes('FROM Recovery_Applied')) return [[{ latestVersion: 0, latestAppliedAtMs: 0 }], []];
         return [{ affectedRows: 1 }, []];
       });
 
@@ -514,9 +570,36 @@ describe('Replication Service (Member 2)', () => {
       expect(node3.commit).toHaveBeenCalledTimes(1);
     });
 
+    it('blocks DELETE when older recovery entries remain pending between reachable nodes', async () => {
+      const node1 = createMockConnection(async (sql) => {
+        if (sql.includes('FROM trips')) return [[sampleH2Row], []];
+        if (sql.includes('FROM Recovery_Log')) return [[{ LogID: 91 }], []];
+        return [{ affectedRows: 1 }, []];
+      });
+      const node3 = createMockConnection(async (sql) => {
+        if (sql.includes('FROM Recovery_Log')) return [[], []];
+        return [{ affectedRows: 1 }, []];
+      });
+
+      await expect(
+        replicateDelete({
+          tripId: 18000,
+          logger: createMockLogger(),
+          deps: {
+            getConnection: async (id) => (id === 1 ? node1.conn : node3.conn),
+          },
+        }),
+      ).rejects.toBeInstanceOf(PendingRecoveryConflictError);
+
+      expect(node1.commit).not.toHaveBeenCalled();
+      expect(node3.commit).not.toHaveBeenCalled();
+      expect(node1.rollback).toHaveBeenCalledTimes(1);
+    });
+
     it('falls back to Node 1 + Recovery_Log when fragment node is down', async () => {
       const node1 = createMockConnection(async (sql) => {
-        if (sql.startsWith('SELECT')) return [[sampleH2Row], []];
+        if (sql.includes('FROM trips')) return [[sampleH2Row], []];
+        if (sql.includes('FROM Recovery_Applied')) return [[{ latestVersion: 0, latestAppliedAtMs: 0 }], []];
         return [{ affectedRows: 1 }, []];
       });
       const recoveryLogs: RecoveryLogEntry[] = [];
@@ -548,7 +631,8 @@ describe('Replication Service (Member 2)', () => {
     it('falls back to fragment node + Recovery_Log when Node 1 is down', async () => {
       const node2 = createMockConnection(async () => [[], []]);
       const node3 = createMockConnection(async (sql) => {
-        if (sql.startsWith('SELECT')) return [[sampleH2Row], []];
+        if (sql.includes('FROM trips')) return [[sampleH2Row], []];
+        if (sql.includes('FROM Recovery_Applied')) return [[{ latestVersion: 0, latestAppliedAtMs: 0 }], []];
         return [{ affectedRows: 1 }, []];
       });
       const recoveryLogs: RecoveryLogEntry[] = [];
